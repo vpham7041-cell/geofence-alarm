@@ -9,7 +9,8 @@ import React, {
 } from "react";
 import { Platform } from "react-native";
 import * as Location from "expo-location";
-import * as Notifications from "expo-notifications";
+import Constants, { ExecutionEnvironment } from "expo-constants";
+import type * as NotificationsModule from "expo-notifications";
 import { router } from "expo-router";
 import { storage } from "@/src/utils/storage";
 import { haversine, Coord } from "@/src/utils/geo";
@@ -19,7 +20,22 @@ const K_ALARMS = "am.alarms";
 const K_ZONES = "am.zones";
 const K_LOGS = "am.logs";
 
-if (Platform.OS !== "web") {
+// expo-notifications is intentionally NOT statically imported. On Android inside
+// Expo Go (SDK 53+) the module logs a prominent "push notifications removed from
+// Expo Go — use a development build" error at import time. We load it via
+// require() only where it is supported; on web and Android-Expo-Go it stays
+// undefined and every notification call becomes a safe no-op. OS alarm
+// scheduling activates automatically once the app runs as a published/native build.
+const IS_EXPO_GO =
+  Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+const SKIP_NOTIF =
+  Platform.OS === "web" || (Platform.OS === "android" && IS_EXPO_GO);
+const Notifications: typeof NotificationsModule | undefined = SKIP_NOTIF
+  ? undefined
+  : // eslint-disable-next-line @typescript-eslint/no-require-imports
+    (require("expo-notifications") as typeof NotificationsModule);
+
+if (Notifications) {
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
       shouldShowBanner: true,
@@ -327,7 +343,8 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
 
   // notification -> ring screen; auto-disable fired one-time alarms
   useEffect(() => {
-    if (Platform.OS === "web") return;
+    if (!Notifications) return;
+    const N = Notifications;
     const handle = (data: any) => {
       if (!data || data.kind !== "alarm" || !data.alarmId) return;
       const id = String(data.alarmId);
@@ -342,10 +359,10 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
         );
       }
     };
-    const recv = Notifications.addNotificationReceivedListener((n) =>
+    const recv = N.addNotificationReceivedListener((n) =>
       handle(n.request.content.data),
     );
-    const resp = Notifications.addNotificationResponseReceivedListener((r) =>
+    const resp = N.addNotificationResponseReceivedListener((r) =>
       handle(r.notification.request.content.data),
     );
     return () => {
@@ -434,11 +451,12 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
 
 // ---- notification scheduling (fires even when app closed on native builds) ----
 async function ensureNotifPerm() {
-  if (Platform.OS === "web") return false;
+  if (!Notifications) return false;
+  const N = Notifications;
   try {
-    const s = await Notifications.getPermissionsAsync();
+    const s = await N.getPermissionsAsync();
     if (s.granted) return true;
-    const r = await Notifications.requestPermissionsAsync();
+    const r = await N.requestPermissionsAsync();
     return r.granted;
   } catch {
     return false;
@@ -446,15 +464,16 @@ async function ensureNotifPerm() {
 }
 
 async function alarmChannel() {
-  if (Platform.OS !== "android") return;
+  if (!Notifications || Platform.OS !== "android") return;
+  const N = Notifications;
   try {
-    await Notifications.setNotificationChannelAsync("alarm", {
+    await N.setNotificationChannelAsync("alarm", {
       name: "Alarms",
-      importance: Notifications.AndroidImportance.MAX,
+      importance: N.AndroidImportance.MAX,
       sound: "default",
       enableVibrate: true,
       vibrationPattern: [0, 500, 300, 500],
-      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      lockscreenVisibility: N.AndroidNotificationVisibility.PUBLIC,
       bypassDnd: true,
     });
   } catch {
@@ -462,7 +481,10 @@ async function alarmChannel() {
   }
 }
 
-function alarmContent(a: Alarm): Notifications.NotificationContentInput {
+function alarmContent(
+  N: typeof NotificationsModule,
+  a: Alarm,
+): NotificationsModule.NotificationContentInput {
   const lock =
     a.dismissMode === "geofence"
       ? a.condition === "departure"
@@ -473,24 +495,25 @@ function alarmContent(a: Alarm): Notifications.NotificationContentInput {
     title: `⏰ ${a.label ? a.label : "ALARM"}`,
     body: `${pad(a.hour)}:${pad(a.minute)}${lock}`,
     sound: a.soundEnabled ? "default" : undefined,
-    priority: Notifications.AndroidNotificationPriority.MAX,
+    priority: N.AndroidNotificationPriority.MAX,
     data: { kind: "alarm", alarmId: a.id },
   };
 }
 
 async function scheduleAlarm(a: Alarm): Promise<string[]> {
-  if (Platform.OS === "web") return [];
+  if (!Notifications) return [];
+  const N = Notifications;
   try {
     const ok = await ensureNotifPerm();
     if (!ok) return [];
     await alarmChannel();
-    const content = alarmContent(a);
+    const content = alarmContent(N, a);
     const ids: string[] = [];
     if (a.repeatDays.length === 0) {
-      const id = await Notifications.scheduleNotificationAsync({
+      const id = await N.scheduleNotificationAsync({
         content,
         trigger: {
-          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          type: N.SchedulableTriggerInputTypes.DATE,
           date: nextOccurrence(a.hour, a.minute),
           channelId: "alarm",
         } as any,
@@ -498,10 +521,10 @@ async function scheduleAlarm(a: Alarm): Promise<string[]> {
       ids.push(id);
     } else {
       for (const d of a.repeatDays) {
-        const id = await Notifications.scheduleNotificationAsync({
+        const id = await N.scheduleNotificationAsync({
           content,
           trigger: {
-            type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
+            type: N.SchedulableTriggerInputTypes.WEEKLY,
             weekday: (d % 7) + 1,
             hour: a.hour,
             minute: a.minute,
@@ -518,15 +541,16 @@ async function scheduleAlarm(a: Alarm): Promise<string[]> {
 }
 
 async function scheduleSnooze(a: Alarm, minutes: number): Promise<string | null> {
-  if (Platform.OS === "web") return null;
+  if (!Notifications) return null;
+  const N = Notifications;
   try {
     const ok = await ensureNotifPerm();
     if (!ok) return null;
     await alarmChannel();
-    return await Notifications.scheduleNotificationAsync({
-      content: alarmContent(a),
+    return await N.scheduleNotificationAsync({
+      content: alarmContent(N, a),
       trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        type: N.SchedulableTriggerInputTypes.DATE,
         date: new Date(Date.now() + minutes * 60 * 1000),
         channelId: "alarm",
       } as any,
@@ -537,10 +561,11 @@ async function scheduleSnooze(a: Alarm, minutes: number): Promise<string | null>
 }
 
 async function cancelIds(ids: string[]) {
-  if (Platform.OS === "web") return;
+  if (!Notifications) return;
+  const N = Notifications;
   for (const id of ids) {
     try {
-      await Notifications.cancelScheduledNotificationAsync(id);
+      await N.cancelScheduledNotificationAsync(id);
     } catch {
       /* ignore */
     }
