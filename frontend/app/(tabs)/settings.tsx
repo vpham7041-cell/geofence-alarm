@@ -20,7 +20,6 @@ export default function Settings() {
     deleteAlarm,
     deleteZone,
     clearLogs,
-    disarmAlarm,
   } = useAlarms();
   const toast = useToast();
   const [confirmPurge, setConfirmPurge] = useState(false);
@@ -44,10 +43,7 @@ export default function Settings() {
       setTimeout(() => setConfirmPurge(false), 3000);
       return;
     }
-    for (const a of alarms) {
-      await disarmAlarm(a.id);
-      deleteAlarm(a.id);
-    }
+    for (const a of alarms) await deleteAlarm(a.id);
     for (const z of zones) deleteZone(z.id);
     clearLogs();
     setConfirmPurge(false);
@@ -88,7 +84,7 @@ export default function Settings() {
 
         {/* data */}
         <Group title="DATA STORE">
-          <InfoRow icon="crosshairs-gps" label="GEOFENCES" value={`${alarms.length}`} />
+          <InfoRow icon="alarm" label="ALARMS" value={`${alarms.length}`} />
           <InfoRow icon="map-marker-radius" label="SAVED ZONES" value={`${zones.length}`} />
           <InfoRow icon="console-line" label="LOG EVENTS" value={`${logs.length}`} />
           <Pressable

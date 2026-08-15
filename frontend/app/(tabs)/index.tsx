@@ -11,46 +11,45 @@ import AlarmCard from "@/src/components/AlarmCard";
 import ScreenHeader from "@/src/components/ScreenHeader";
 import { Display, Mono, TacticalButton } from "@/src/components/ui";
 
+const pad = (n: number) => `${n}`.padStart(2, "0");
+
 export default function OpsDashboard() {
   const insets = useSafeAreaInsets();
-  const {
-    loading,
-    alarms,
-    armAlarm,
-    disarmAlarm,
-    distanceTo,
-    currentPosition,
-  } = useAlarms();
+  const { loading, alarms, toggleAlarm } = useAlarms();
   const toast = useToast();
 
-  const armedCount = useMemo(() => alarms.filter((a) => a.armed).length, [alarms]);
-  const tracking = armedCount > 0;
+  const enabledCount = useMemo(() => alarms.filter((a) => a.enabled).length, [alarms]);
+  const lockCount = useMemo(
+    () => alarms.filter((a) => a.enabled && a.dismissMode === "geofence").length,
+    [alarms],
+  );
+
+  const nextAlarm = useMemo(() => {
+    const active = alarms.filter((a) => a.enabled);
+    if (active.length === 0) return "--:--";
+    const now = new Date();
+    const mins = active.map((a) => {
+      let m = a.hour * 60 + a.minute - (now.getHours() * 60 + now.getMinutes());
+      if (m <= 0) m += 24 * 60;
+      return { m, a };
+    });
+    mins.sort((x, y) => x.m - y.m);
+    const t = mins[0].a;
+    return `${pad(t.hour)}:${pad(t.minute)}`;
+  }, [alarms]);
 
   const handleToggle = async (id: string, next: boolean) => {
-    if (next) {
-      await armAlarm(id);
-      router.push({ pathname: "/lockout", params: { alarmId: id } });
-    } else {
-      await disarmAlarm(id);
-      toast("LOCKOUT RELEASED", "warning");
-    }
-  };
-
-  const handlePress = (id: string, armed: boolean) => {
-    if (armed) {
-      router.push({ pathname: "/lockout", params: { alarmId: id } });
-    } else {
-      router.push({ pathname: "/editor", params: { alarmId: id } });
-    }
+    await toggleAlarm(id, next);
+    toast(next ? "ALARM ENABLED" : "ALARM DISABLED", next ? "success" : "warning");
   };
 
   return (
     <View style={styles.container}>
       <ScreenHeader
         title="ALARM-MANAGER"
-        subtitle="v2.3 // GEOFENCE MODULE"
-        statusColor={tracking ? COLORS.brand : COLORS.onSurfaceSecondary}
-        statusLabel={tracking ? "TRACKING" : "STANDBY"}
+        subtitle="v2.3 // GEOFENCE DISMISS LOCK"
+        statusColor={enabledCount > 0 ? COLORS.brand : COLORS.onSurfaceSecondary}
+        statusLabel={enabledCount > 0 ? "ARMED" : "STANDBY"}
       />
 
       {loading ? (
@@ -62,32 +61,21 @@ export default function OpsDashboard() {
       ) : (
         <>
           <View style={styles.summary} testID="ops-summary">
-            <SummaryCell label="ACTIVE ZONES" value={`${armedCount}`} accent={armedCount > 0} />
-            <SummaryCell label="TOTAL GEOFENCES" value={`${alarms.length}`} />
-            <SummaryCell
-              label="GPS FIX"
-              value={currentPosition ? "LOCKED" : "----"}
-              accent={!!currentPosition}
-            />
+            <SummaryCell label="NEXT ALARM" value={nextAlarm} accent={enabledCount > 0} />
+            <SummaryCell label="ENABLED" value={`${enabledCount}`} />
+            <SummaryCell label="GEO-LOCKED" value={`${lockCount}`} accent={lockCount > 0} />
           </View>
           <FlatList
             data={alarms}
             keyExtractor={(a) => a.id}
-            contentContainerStyle={{
-              padding: SPACING.lg,
-              paddingBottom: insets.bottom + 120,
-              gap: SPACING.md,
-            }}
+            contentContainerStyle={{ padding: SPACING.lg, paddingBottom: insets.bottom + 120, gap: SPACING.md }}
             showsVerticalScrollIndicator={false}
             renderItem={({ item }) => (
               <AlarmCard
                 alarm={item}
-                distance={distanceTo(item)}
                 onToggle={(v) => handleToggle(item.id, v)}
-                onPress={() => handlePress(item.id, item.armed)}
-                onLongPress={() =>
-                  router.push({ pathname: "/editor", params: { alarmId: item.id } })
-                }
+                onPress={() => router.push({ pathname: "/alarm-editor", params: { alarmId: item.id } })}
+                onPreview={() => router.push({ pathname: "/ring", params: { alarmId: item.id, preview: "1" } })}
               />
             )}
           />
@@ -96,7 +84,7 @@ export default function OpsDashboard() {
 
       <Pressable
         testID="fab-new-alarm"
-        onPress={() => router.push("/editor")}
+        onPress={() => router.push("/alarm-editor")}
         style={({ pressed }) => [
           styles.fab,
           { bottom: insets.bottom + SPACING.lg, opacity: pressed ? 0.85 : 1 },
@@ -108,25 +96,11 @@ export default function OpsDashboard() {
   );
 }
 
-function SummaryCell({
-  label,
-  value,
-  accent,
-}: {
-  label: string;
-  value: string;
-  accent?: boolean;
-}) {
+function SummaryCell({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
   return (
     <View style={styles.summaryCell}>
-      <Mono size={10} color={COLORS.onSurfaceSecondary}>
-        {label}
-      </Mono>
-      <Display
-        size={FONT_SIZE.xl}
-        weight="bold"
-        color={accent ? COLORS.brand : COLORS.onSurface}
-      >
+      <Mono size={10} color={COLORS.onSurfaceSecondary}>{label}</Mono>
+      <Display size={FONT_SIZE.xl} weight="bold" color={accent ? COLORS.brand : COLORS.onSurface}>
         {value}
       </Display>
     </View>
@@ -142,21 +116,17 @@ function EmptyState() {
       testID="ops-empty"
     >
       <View style={styles.emptyTint} />
-      <MaterialCommunityIcons name="crosshairs-question" size={56} color={COLORS.brand} />
+      <MaterialCommunityIcons name="alarm-plus" size={56} color={COLORS.brand} />
       <Display size={FONT_SIZE.xl} weight="semi" style={{ marginTop: SPACING.lg }}>
-        NO ACTIVE ZONES
+        NO ALARMS SET
       </Display>
-      <Mono
-        size={FONT_SIZE.sm}
-        color={COLORS.onSurfaceSecondary}
-        style={{ textAlign: "center", marginTop: SPACING.sm }}
-      >
-        INITIALIZE A GEOFENCE TO BEGIN{"\n"}PERIMETER MONITORING
+      <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary} style={{ textAlign: "center", marginTop: SPACING.sm }}>
+        SET A TIME ALARM.{"\n"}LOCK DISMISS BEHIND A GEOFENCE.
       </Mono>
       <TacticalButton
         testID="empty-new-alarm"
-        label="INITIALIZE GEOFENCE"
-        onPress={() => router.push("/editor")}
+        label="SET ALARM"
+        onPress={() => router.push("/alarm-editor")}
         style={{ marginTop: SPACING.xl, alignSelf: "stretch", marginHorizontal: SPACING.xl }}
       />
     </ImageBackground>
@@ -166,12 +136,7 @@ function EmptyState() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.surface },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  summary: {
-    flexDirection: "row",
-    gap: SPACING.sm,
-    paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.lg,
-  },
+  summary: { flexDirection: "row", gap: SPACING.sm, paddingHorizontal: SPACING.lg, paddingTop: SPACING.lg },
   summaryCell: {
     flex: 1,
     backgroundColor: COLORS.surfaceSecondary,
@@ -182,17 +147,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     gap: 2,
   },
-  empty: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: SPACING.xl,
-    overflow: "hidden",
-  },
-  emptyTint: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(13,17,23,0.82)",
-  },
+  empty: { flex: 1, alignItems: "center", justifyContent: "center", padding: SPACING.xl, overflow: "hidden" },
+  emptyTint: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(13,17,23,0.82)" },
   fab: {
     position: "absolute",
     right: SPACING.lg,

@@ -1,0 +1,30 @@
+{
+  "summary": "Frontend-only E2E testing of Geofence Alarm Clock (ALARM-MANAGER) after refactor to single alarm type with geofence-as-dismiss-lock. Playwright at mobile 390x844 on public preview URL. Every requested feature works: empty-state -> SET ALARM -> editor (NEW ALARM); hour-up/hour-down/min-up/min-down mutate hour-value/min-value; presets ONCE/WEEKDAYS/EVERY DAY, day-0..day-6, editor-label-input, editor-sound-toggle; dismiss-standard vs dismiss-geofence segmented (selecting GEOFENCE reveals GeofenceMap, editor-radius-slider, use-current, cond-arrival/cond-departure); editor-save creates alarm-card-<id> with summary (NEXT ALARM/ENABLED/GEO-LOCKED). STANDARD alarm-preview -> ring shows 'ALARM PREVIEW', ring-dismiss enabled immediately, no ring-simulate button. GEOFENCE alarm-preview -> ring shows 'DISMISS LOCKED', ring-dismiss aria-disabled=true, ring-distance='----' (headless GPS), ring-simulate present; tapping ring-simulate flips distance to '0 M' + 'DISMISS UNLOCKED' + ring-dismiss becomes enabled -> dismiss returns to dashboard. ring-snooze returns to dashboard. alarm-toggle-<id> works. alarm-card-<id> tap opens editor prefilled; editor-delete removes it. Zones tab fab-new-zone opens bottom sheet with zone-name-input/zone-refresh-gps/zone-save (save is correctly refused when no GPS fix — expected in headless preview). Telemetry all 7 filter chips (filter-ALL/RING/DISMISS/SNOOZE/ARMED/DISARMED/SYSTEM) present in horizontal scroll row, log rows render, clear-logs empties. Settings settings-permission-btn + 2-tap settings-purge confirmation works (button label toggles to 'TAP AGAIN TO CONFIRM PURGE'). Navigation across OPS/ZONES/LOGS/CONFIG tabs works. No blocking issues found.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "global", "issues": [
+        "Non-blocking console warnings: 'shadow*' style props are deprecated (use boxShadow) and 'props.pointerEvents' is deprecated (use style.pointerEvents). Coming from styles in index.tsx/ring.tsx/zones.tsx (shadowColor/shadowOpacity/shadowRadius on FABs / iconWrap) and Animated.View pointerEvents prop in ring.tsx. Cosmetic only."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_2.json"],
+  "action_items": [
+    "OPTIONAL cosmetic: migrate deprecated 'shadow*' StyleSheet keys to a single 'boxShadow' string on web-safe styles (FAB in (tabs)/index.tsx + (tabs)/zones.tsx and iconWrap in ring.tsx) to silence RN Web deprecation warning.",
+    "OPTIONAL cosmetic: move pointerEvents='none' from JSX prop to style on Animated.View in app/ring.tsx (styles.warnBorder)."
+  ],
+  "critical_code_review_comments": [
+    "AlarmContext.tsx (549 lines) is approaching the 700 threshold; still fine but consider splitting notification scheduling helpers into src/utils/notifications.ts once more logic is added.",
+    "Zone save flow correctly guards missing GPS with a toast, but users on web preview cannot save a zone at all. Could optionally allow a manual lat/lon fallback in the bottom sheet for preview environments."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "100%"},
+  "seed_data_creation": "None — pure local storage; tests run from empty state each session and Settings > PURGE ALL DATA resets it.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "All flows in this iteration verified. testIDs are stable and match spec. When testing card interactions, add a ~2s wait after save/toggle so the toast overlay does not intercept the next click (observed one transient Playwright 'not visible' click on alarm-card-<id> immediately after toggling — recovered on retry). Zone save on web preview will always fail with 'ACQUIRE A GPS FIX FIRST' because headless has no geolocation — this is expected, not a bug.",
+  "rca_of_issue": "N/A — no defects found."
+}

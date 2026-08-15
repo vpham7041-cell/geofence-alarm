@@ -62,11 +62,11 @@ export default function RootLayout() {
                 >
                   <Stack.Screen name="(tabs)" />
                   <Stack.Screen
-                    name="editor"
+                    name="alarm-editor"
                     options={{ presentation: "modal" }}
                   />
                   <Stack.Screen
-                    name="lockout"
+                    name="ring"
                     options={{
                       presentation: "fullScreenModal",
                       gestureEnabled: false,

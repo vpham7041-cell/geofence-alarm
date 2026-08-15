@@ -1,0 +1,332 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from "react-native";
+import Slider from "@react-native-community/slider";
+import { router, useLocalSearchParams } from "expo-router";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { KeyboardAwareScrollView, KeyboardStickyView } from "react-native-keyboard-controller";
+import * as Haptics from "expo-haptics";
+import { COLORS, FONT, FONT_SIZE, RADIUS, SPACING } from "@/src/theme/tokens";
+import { useAlarms } from "@/src/context/AlarmContext";
+import { useToast } from "@/src/context/ToastContext";
+import GeofenceMap from "@/src/components/GeofenceMap";
+import { Display, Mono, TacticalButton } from "@/src/components/ui";
+import { formatCoord } from "@/src/utils/geo";
+import { DismissMode, GeofenceCondition } from "@/src/types";
+
+const DAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
+const pad = (n: number) => `${n}`.padStart(2, "0");
+const DEFAULT_COORD = { latitude: 37.7749, longitude: -122.4194 };
+
+export default function AlarmEditor() {
+  const insets = useSafeAreaInsets();
+  const { alarmId } = useLocalSearchParams<{ alarmId?: string }>();
+  const { alarms, zones, addAlarm, updateAlarm, deleteAlarm, captureCurrentPosition, currentPosition } = useAlarms();
+  const toast = useToast();
+
+  const editing = useMemo(() => alarms.find((a) => a.id === alarmId), [alarms, alarmId]);
+  const now = new Date();
+
+  const [hour, setHour] = useState(editing?.hour ?? now.getHours());
+  const [minute, setMinute] = useState(editing?.minute ?? 0);
+  const [days, setDays] = useState<number[]>(editing?.repeatDays ?? []);
+  const [label, setLabel] = useState(editing?.label ?? "");
+  const [soundEnabled, setSoundEnabled] = useState(editing?.soundEnabled ?? true);
+  const [dismissMode, setDismissMode] = useState<DismissMode>(editing?.dismissMode ?? "standard");
+  const [coord, setCoord] = useState({
+    latitude: editing?.latitude ?? DEFAULT_COORD.latitude,
+    longitude: editing?.longitude ?? DEFAULT_COORD.longitude,
+  });
+  const [radius, setRadius] = useState(editing?.radius ?? 150);
+  const [condition, setCondition] = useState<GeofenceCondition>(editing?.condition ?? "arrival");
+
+  const bump = (fn: () => void) => {
+    Haptics.selectionAsync().catch(() => {});
+    fn();
+  };
+  const toggleDay = (d: number) =>
+    setDays((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort()));
+
+  const enableGeofence = async () => {
+    setDismissMode("geofence");
+    if (!editing?.latitude) {
+      const c = await captureCurrentPosition();
+      if (c) setCoord(c);
+    }
+  };
+
+  const useCurrent = async () => {
+    const c = await captureCurrentPosition();
+    if (c) {
+      setCoord(c);
+      toast("DISMISS ZONE SET TO CURRENT GPS", "success");
+    } else toast("GPS FIX UNAVAILABLE", "error");
+  };
+
+  const save = async () => {
+    const payload = {
+      label: label.trim(),
+      hour,
+      minute,
+      repeatDays: days,
+      soundEnabled,
+      dismissMode,
+      latitude: dismissMode === "geofence" ? coord.latitude : undefined,
+      longitude: dismissMode === "geofence" ? coord.longitude : undefined,
+      radius: dismissMode === "geofence" ? Math.round(radius) : undefined,
+      condition: dismissMode === "geofence" ? condition : undefined,
+    };
+    if (editing) {
+      await updateAlarm(editing.id, payload);
+      toast("ALARM UPDATED", "success");
+    } else {
+      await addAlarm(payload);
+      toast("ALARM SET", "success");
+    }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    router.back();
+  };
+
+  const remove = async () => {
+    if (editing) {
+      await deleteAlarm(editing.id);
+      toast("ALARM DELETED", "warning");
+      router.back();
+    }
+  };
+
+  return (
+    <View style={styles.container}>
+      <View style={[styles.header, { paddingTop: insets.top + SPACING.sm }]}>
+        <Pressable testID="editor-back" onPress={() => router.back()} hitSlop={12}>
+          <MaterialCommunityIcons name="close" size={26} color={COLORS.onSurface} />
+        </Pressable>
+        <Display size={FONT_SIZE.xl} weight="bold" style={{ letterSpacing: 1.5 }}>
+          {editing ? "EDIT ALARM" : "NEW ALARM"}
+        </Display>
+        {editing ? (
+          <Pressable testID="editor-delete" onPress={remove} hitSlop={12}>
+            <MaterialCommunityIcons name="trash-can-outline" size={24} color={COLORS.error} />
+          </Pressable>
+        ) : (
+          <View style={{ width: 24 }} />
+        )}
+      </View>
+
+      <KeyboardAwareScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.body}
+        bottomOffset={90}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* time */}
+        <View style={styles.timeRow} testID="time-picker">
+          <TimeCol value={hour} onUp={() => bump(() => setHour((v) => (v + 1) % 24))} onDown={() => bump(() => setHour((v) => (v + 23) % 24))} upTest="hour-up" downTest="hour-down" valueTest="hour-value" />
+          <Display size={64} weight="bold" color={COLORS.onSurfaceSecondary}>:</Display>
+          <TimeCol value={minute} onUp={() => bump(() => setMinute((v) => (v + 1) % 60))} onDown={() => bump(() => setMinute((v) => (v + 59) % 60))} upTest="min-up" downTest="min-down" valueTest="min-value" />
+        </View>
+
+        {/* presets */}
+        <View style={styles.presetRow}>
+          <Preset label="ONCE" active={days.length === 0} onPress={() => setDays([])} />
+          <Preset label="WEEKDAYS" active={days.length === 5 && [1, 2, 3, 4, 5].every((d) => days.includes(d))} onPress={() => setDays([1, 2, 3, 4, 5])} />
+          <Preset label="EVERY DAY" active={days.length === 7} onPress={() => setDays([0, 1, 2, 3, 4, 5, 6])} />
+        </View>
+
+        {/* repeat */}
+        <Section label="REPEAT">
+          <View style={styles.days}>
+            {DAY_LETTERS.map((d, i) => {
+              const active = days.includes(i);
+              return (
+                <Pressable key={i} testID={`day-${i}`} onPress={() => bump(() => toggleDay(i))} style={[styles.day, active && { backgroundColor: COLORS.brandTertiary, borderColor: COLORS.brand }]}>
+                  <Mono size={FONT_SIZE.base} color={active ? COLORS.brand : COLORS.onSurfaceSecondary} weight={active ? "bold" : "reg"}>{d}</Mono>
+                </Pressable>
+              );
+            })}
+          </View>
+        </Section>
+
+        {/* label */}
+        <Section label="LABEL">
+          <TextInput
+            testID="editor-label-input"
+            value={label}
+            onChangeText={setLabel}
+            placeholder="e.g. WAKE UP / GET TO GYM"
+            placeholderTextColor={COLORS.onSurfaceSecondary}
+            style={styles.input}
+            maxLength={40}
+            returnKeyType="done"
+          />
+        </Section>
+
+        {/* sound */}
+        <View style={styles.soundRow}>
+          <View style={styles.rowGap}>
+            <MaterialCommunityIcons name="volume-high" size={18} color={COLORS.brand} />
+            <Mono color={COLORS.onSurface}>ALARM SOUND</Mono>
+          </View>
+          <Switch testID="editor-sound-toggle" value={soundEnabled} onValueChange={setSoundEnabled} trackColor={{ false: COLORS.surfaceTertiary, true: COLORS.brandTertiary }} thumbColor={soundEnabled ? COLORS.brand : COLORS.onSurfaceSecondary} />
+        </View>
+
+        {/* dismiss method */}
+        <Section label="DISMISS METHOD">
+          <View style={styles.segment}>
+            <SegBtn testID="dismiss-standard" active={dismissMode === "standard"} icon="gesture-tap" label="TAP TO DISMISS" onPress={() => setDismissMode("standard")} />
+            <SegBtn testID="dismiss-geofence" active={dismissMode === "geofence"} icon="lock-alert" label="GEOFENCE LOCK" onPress={enableGeofence} />
+          </View>
+          <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary} style={{ marginTop: SPACING.sm }}>
+            {dismissMode === "standard"
+              ? "// ALARM CAN BE DISMISSED WITH A TAP"
+              : "// ALARM STAYS LOCKED UNTIL YOU PHYSICALLY REACH / LEAVE THE ZONE"}
+          </Mono>
+        </Section>
+
+        {/* geofence config */}
+        {dismissMode === "geofence" && (
+          <View style={{ gap: SPACING.lg }}>
+            <GeofenceMap
+              latitude={coord.latitude}
+              longitude={coord.longitude}
+              radius={radius}
+              interactive
+              userLocation={currentPosition}
+              onChangeCoordinate={setCoord}
+              style={styles.map}
+            />
+
+            <Section label="DISMISS ZONE">
+              <Mono size={FONT_SIZE.sm} color={COLORS.brand} style={{ marginBottom: SPACING.sm }}>
+                {formatCoord(coord)}
+              </Mono>
+              <View style={styles.rowGap}>
+                <Pressable testID="use-current" onPress={useCurrent} style={styles.actionChip}>
+                  <MaterialCommunityIcons name="crosshairs-gps" size={16} color={COLORS.brand} />
+                  <Mono size={FONT_SIZE.sm} color={COLORS.onSurface}>USE CURRENT</Mono>
+                </Pressable>
+              </View>
+              {zones.length > 0 && (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                  {zones.map((z) => (
+                    <Pressable
+                      key={z.id}
+                      testID={`zone-chip-${z.id}`}
+                      onPress={() => {
+                        setCoord({ latitude: z.latitude, longitude: z.longitude });
+                        toast(`ZONE: ${z.name.toUpperCase()}`, "info");
+                      }}
+                      style={styles.chip}
+                    >
+                      <MaterialCommunityIcons name="map-marker" size={14} color={COLORS.brand} />
+                      <Mono size={FONT_SIZE.sm} color={COLORS.onSurface}>{z.name}</Mono>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              )}
+            </Section>
+
+            <Section label="PERIMETER RADIUS">
+              <View style={styles.radiusRow}>
+                <Display size={FONT_SIZE["3xl"]} weight="bold" color={COLORS.brand}>{Math.round(radius)}</Display>
+                <Mono size={FONT_SIZE.lg} color={COLORS.onSurfaceSecondary} style={{ marginBottom: 6 }}>METERS</Mono>
+              </View>
+              <Slider
+                testID="editor-radius-slider"
+                minimumValue={50}
+                maximumValue={2000}
+                step={10}
+                value={radius}
+                onValueChange={(v) => { setRadius(v); Haptics.selectionAsync().catch(() => {}); }}
+                minimumTrackTintColor={COLORS.brand}
+                maximumTrackTintColor={COLORS.surfaceTertiary}
+                thumbTintColor={COLORS.brand}
+              />
+            </Section>
+
+            <Section label="DISMISS CONDITION">
+              <View style={styles.segment}>
+                <SegBtn testID="cond-arrival" active={condition === "arrival"} icon="location-enter" label="ARRIVE AT ZONE" onPress={() => setCondition("arrival")} />
+                <SegBtn testID="cond-departure" active={condition === "departure"} icon="location-exit" label="LEAVE ZONE" onPress={() => setCondition("departure")} />
+              </View>
+            </Section>
+          </View>
+        )}
+
+        <Mono size={FONT_SIZE.sm} color={COLORS.warning}>
+          {"⚠ Alarms fire even when the app is closed on a published/native build. Expo Go & web preview may not fire in the background."}
+        </Mono>
+      </KeyboardAwareScrollView>
+
+      <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
+        <View style={[styles.footer, { paddingBottom: insets.bottom + SPACING.md }]}>
+          <TacticalButton testID="editor-save" label={editing ? "UPDATE ALARM" : "SET ALARM"} onPress={save} />
+        </View>
+      </KeyboardStickyView>
+    </View>
+  );
+}
+
+function TimeCol({ value, onUp, onDown, upTest, downTest, valueTest }: { value: number; onUp: () => void; onDown: () => void; upTest: string; downTest: string; valueTest: string; }) {
+  return (
+    <View style={styles.timeCol}>
+      <Pressable testID={upTest} onPress={onUp} hitSlop={8} style={styles.chev}>
+        <MaterialCommunityIcons name="chevron-up" size={30} color={COLORS.brand} />
+      </Pressable>
+      <Display size={64} weight="bold" color={COLORS.brand} testID={valueTest}>{pad(value)}</Display>
+      <Pressable testID={downTest} onPress={onDown} hitSlop={8} style={styles.chev}>
+        <MaterialCommunityIcons name="chevron-down" size={30} color={COLORS.brand} />
+      </Pressable>
+    </View>
+  );
+}
+
+function Preset({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return (
+    <Pressable testID={`preset-${label}`} onPress={onPress} style={[styles.preset, { backgroundColor: active ? COLORS.brandTertiary : "transparent", borderColor: active ? COLORS.brand : COLORS.border }]}>
+      <Mono size={FONT_SIZE.sm} weight={active ? "bold" : "reg"} color={active ? COLORS.brand : COLORS.onSurfaceSecondary}>{label}</Mono>
+    </Pressable>
+  );
+}
+
+function SegBtn({ active, icon, label, onPress, testID }: { active: boolean; icon: keyof typeof MaterialCommunityIcons.glyphMap; label: string; onPress: () => void; testID: string; }) {
+  return (
+    <Pressable testID={testID} onPress={() => { Haptics.selectionAsync().catch(() => {}); onPress(); }} style={[styles.segBtn, { backgroundColor: active ? COLORS.brandTertiary : "transparent", borderColor: active ? COLORS.brand : COLORS.border }]}>
+      <MaterialCommunityIcons name={icon} size={18} color={active ? COLORS.brand : COLORS.onSurfaceSecondary} />
+      <Mono size={FONT_SIZE.sm} weight={active ? "bold" : "reg"} color={active ? COLORS.brand : COLORS.onSurfaceSecondary}>{label}</Mono>
+    </Pressable>
+  );
+}
+
+function Section({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <View style={{ gap: SPACING.sm }}>
+      <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary} weight="bold" style={{ letterSpacing: 1.5 }}>{label}</Mono>
+      {children}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: COLORS.surface },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: SPACING.lg, paddingBottom: SPACING.md, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  body: { padding: SPACING.lg, gap: SPACING.xl, paddingBottom: SPACING.xl },
+  timeRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: SPACING.md },
+  timeCol: { alignItems: "center" },
+  chev: { width: 56, height: 40, alignItems: "center", justifyContent: "center" },
+  presetRow: { flexDirection: "row", gap: SPACING.sm },
+  preset: { flex: 1, alignItems: "center", justifyContent: "center", height: 40, borderWidth: 1, borderRadius: RADIUS.sm },
+  days: { flexDirection: "row", gap: SPACING.sm, justifyContent: "space-between" },
+  day: { flex: 1, height: 44, borderRadius: RADIUS.sm, borderWidth: 1, borderColor: COLORS.border, alignItems: "center", justifyContent: "center" },
+  input: { backgroundColor: COLORS.surfaceSecondary, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.sm, paddingHorizontal: SPACING.md, height: 48, color: COLORS.onSurface, fontFamily: FONT.mono, fontSize: FONT_SIZE.base },
+  soundRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: COLORS.surfaceSecondary, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.sm, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.md },
+  rowGap: { flexDirection: "row", alignItems: "center", gap: SPACING.sm, flexWrap: "wrap" },
+  segment: { flexDirection: "row", gap: SPACING.sm },
+  segBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: SPACING.sm, height: 52, borderWidth: 1, borderRadius: RADIUS.sm },
+  map: { height: 220, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.border },
+  actionChip: { flexDirection: "row", alignItems: "center", gap: SPACING.sm, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.sm, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, backgroundColor: COLORS.surfaceSecondary },
+  chipRow: { gap: SPACING.sm, paddingVertical: SPACING.sm },
+  chip: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: SPACING.xs, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.pill, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, backgroundColor: COLORS.surfaceSecondary },
+  radiusRow: { flexDirection: "row", alignItems: "flex-end", gap: SPACING.sm },
+  footer: { backgroundColor: COLORS.surface, borderTopWidth: 1, borderTopColor: COLORS.border, paddingHorizontal: SPACING.lg, paddingTop: SPACING.md },
+});

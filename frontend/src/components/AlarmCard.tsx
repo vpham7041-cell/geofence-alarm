@@ -3,95 +3,110 @@ import { Pressable, StyleSheet, Switch, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { COLORS, FONT_SIZE, RADIUS, SPACING } from "@/src/theme/tokens";
 import { Alarm } from "@/src/types";
-import { Display, Mono, StatusDot } from "@/src/components/ui";
-import { formatCoord, formatDistance } from "@/src/utils/geo";
+import { Display, Mono } from "@/src/components/ui";
+
+const DAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
+const pad = (n: number) => `${n}`.padStart(2, "0");
 
 interface Props {
   alarm: Alarm;
-  distance: number | null;
-  onToggle: (armed: boolean) => void;
+  onToggle: (enabled: boolean) => void;
   onPress: () => void;
-  onLongPress: () => void;
+  onPreview: () => void;
 }
 
-export default function AlarmCard({
-  alarm,
-  distance,
-  onToggle,
-  onPress,
-  onLongPress,
-}: Props) {
-  const statusColor = alarm.triggered
-    ? COLORS.error
-    : alarm.armed
-      ? COLORS.brand
-      : COLORS.onSurfaceSecondary;
-  const statusLabel = alarm.triggered
-    ? "TRIGGERED"
-    : alarm.armed
-      ? "ACTIVE"
-      : "STANDBY";
+export default function AlarmCard({ alarm, onToggle, onPress, onPreview }: Props) {
+  const repeatLabel =
+    alarm.repeatDays.length === 0
+      ? "ONCE"
+      : alarm.repeatDays.length === 7
+        ? "EVERY DAY"
+        : alarm.repeatDays.length === 5 &&
+            [1, 2, 3, 4, 5].every((d) => alarm.repeatDays.includes(d))
+          ? "WEEKDAYS"
+          : "CUSTOM";
+
+  const geo = alarm.dismissMode === "geofence";
+  const dismissLabel = geo
+    ? alarm.condition === "departure"
+      ? "LEAVE ZONE TO DISMISS"
+      : "ARRIVE TO DISMISS"
+    : "TAP TO DISMISS";
 
   return (
     <Pressable
       testID={`alarm-card-${alarm.id}`}
       onPress={onPress}
-      onLongPress={onLongPress}
       style={({ pressed }) => [
         styles.card,
-        { borderColor: alarm.armed ? COLORS.borderStrong : COLORS.border },
+        { borderColor: alarm.enabled ? COLORS.borderStrong : COLORS.border },
         pressed && { opacity: 0.85 },
       ]}
     >
-      <View style={styles.headerRow}>
-        <View style={styles.titleWrap}>
-          <MaterialCommunityIcons
-            name={alarm.trigger === "arrival" ? "location-enter" : "location-exit"}
-            size={18}
-            color={COLORS.brand}
-          />
-          <Display size={FONT_SIZE.xl} weight="semi" numberOfLines={1} style={{ flex: 1 }}>
-            {alarm.label}
+      <View style={styles.top}>
+        <View style={{ flex: 1 }}>
+          <Display
+            size={FONT_SIZE["4xl"]}
+            weight="bold"
+            color={alarm.enabled ? COLORS.brand : COLORS.onSurfaceSecondary}
+          >
+            {pad(alarm.hour)}:{pad(alarm.minute)}
           </Display>
-        </View>
-        <Switch
-          testID={`alarm-toggle-${alarm.id}`}
-          value={alarm.armed}
-          onValueChange={onToggle}
-          trackColor={{ false: COLORS.surfaceTertiary, true: COLORS.brandTertiary }}
-          thumbColor={alarm.armed ? COLORS.brand : COLORS.onSurfaceSecondary}
-        />
-      </View>
-
-      <View style={styles.statusRow}>
-        <StatusDot color={statusColor} />
-        <Mono size={FONT_SIZE.sm} color={statusColor} weight="bold">
-          {statusLabel}
-        </Mono>
-        <View style={styles.sep} />
-        <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>
-          {alarm.trigger === "arrival" ? "ON ARRIVAL" : "ON DEPARTURE"}
-        </Mono>
-      </View>
-
-      <View style={styles.dataGrid}>
-        <View style={styles.dataCell}>
-          <Mono size={10} color={COLORS.onSurfaceSecondary}>DISTANCE</Mono>
-          <Mono size={FONT_SIZE.lg} color={COLORS.onSurface} weight="bold">
-            {formatDistance(distance)}
+          <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>
+            {(alarm.label ? alarm.label.toUpperCase() : "ALARM") + " · " + repeatLabel}
           </Mono>
         </View>
-        <View style={styles.dataCell}>
-          <Mono size={10} color={COLORS.onSurfaceSecondary}>RADIUS</Mono>
-          <Mono size={FONT_SIZE.lg} color={COLORS.onSurface} weight="bold">
-            {alarm.radius}M
-          </Mono>
+        <View style={styles.controls}>
+          <Switch
+            testID={`alarm-toggle-${alarm.id}`}
+            value={alarm.enabled}
+            onValueChange={onToggle}
+            trackColor={{ false: COLORS.surfaceTertiary, true: COLORS.brandTertiary }}
+            thumbColor={alarm.enabled ? COLORS.brand : COLORS.onSurfaceSecondary}
+          />
+          <Pressable
+            testID={`alarm-preview-${alarm.id}`}
+            onPress={onPreview}
+            hitSlop={8}
+            style={styles.previewBtn}
+          >
+            <MaterialCommunityIcons name="play" size={13} color={COLORS.brand} />
+            <Mono size={10} color={COLORS.brand}>PREVIEW</Mono>
+          </Pressable>
         </View>
       </View>
 
-      <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary} style={styles.coord}>
-        {formatCoord({ latitude: alarm.latitude, longitude: alarm.longitude })}
-      </Mono>
+      <View style={styles.bottom}>
+        <View style={styles.days}>
+          {DAY_LETTERS.map((d, i) => {
+            const active = alarm.repeatDays.includes(i);
+            return (
+              <View
+                key={i}
+                style={[
+                  styles.day,
+                  active && { backgroundColor: COLORS.brandTertiary, borderColor: COLORS.brand },
+                ]}
+              >
+                <Mono size={10} color={active ? COLORS.brand : COLORS.onSurfaceSecondary} weight={active ? "bold" : "reg"}>
+                  {d}
+                </Mono>
+              </View>
+            );
+          })}
+        </View>
+
+        <View style={[styles.dismissBadge, geo && { borderColor: COLORS.warning }]}>
+          <MaterialCommunityIcons
+            name={geo ? "lock-alert" : "gesture-tap"}
+            size={13}
+            color={geo ? COLORS.warning : COLORS.onSurfaceSecondary}
+          />
+          <Mono size={10} color={geo ? COLORS.warning : COLORS.onSurfaceSecondary} weight={geo ? "bold" : "reg"}>
+            {dismissLabel}
+          </Mono>
+        </View>
+      </View>
     </Pressable>
   );
 }
@@ -104,24 +119,46 @@ const styles = StyleSheet.create({
     padding: SPACING.lg,
     gap: SPACING.md,
   },
-  headerRow: { flexDirection: "row", alignItems: "center", gap: SPACING.sm },
-  titleWrap: { flexDirection: "row", alignItems: "center", gap: SPACING.sm, flex: 1 },
-  statusRow: { flexDirection: "row", alignItems: "center", gap: SPACING.sm },
-  sep: { width: 1, height: 12, backgroundColor: COLORS.divider },
-  dataGrid: {
+  top: { flexDirection: "row", alignItems: "flex-start", gap: SPACING.md },
+  controls: { alignItems: "flex-end", gap: SPACING.sm },
+  previewBtn: {
     flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.xs,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 4,
+  },
+  bottom: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: SPACING.sm,
     borderTopWidth: 1,
     borderTopColor: COLORS.divider,
     paddingTop: SPACING.md,
   },
-  dataCell: {
-    flex: 1,
-    backgroundColor: COLORS.surface,
+  days: { flexDirection: "row", gap: SPACING.xs },
+  day: {
+    width: 26,
+    height: 26,
     borderRadius: RADIUS.sm,
-    paddingVertical: SPACING.sm,
-    paddingHorizontal: SPACING.md,
-    gap: 2,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  coord: { letterSpacing: 0.5 },
+  dismissBadge: {
+    flexShrink: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.xs,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 4,
+  },
 });

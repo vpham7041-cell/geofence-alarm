@@ -9,12 +9,14 @@ import ScreenHeader from "@/src/components/ScreenHeader";
 import { Mono } from "@/src/components/ui";
 import { LogType } from "@/src/types";
 
-const FILTERS: (LogType | "ALL")[] = ["ALL", "ENTRY", "EXIT", "LOCKOUT", "ARMED", "DISARMED", "SYSTEM"];
+const FILTERS: (LogType | "ALL")[] = ["ALL", "RING", "DISMISS", "SNOOZE", "ARMED", "DISARMED", "SYSTEM"];
 
 const TYPE_COLOR: Record<LogType, string> = {
+  RING: COLORS.error,
+  DISMISS: COLORS.brand,
+  SNOOZE: COLORS.warning,
   ENTRY: COLORS.brand,
   EXIT: COLORS.warning,
-  LOCKOUT: COLORS.error,
   ARMED: COLORS.brand,
   DISARMED: COLORS.onSurfaceSecondary,
   SYSTEM: COLORS.info,

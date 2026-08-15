@@ -1,14 +1,22 @@
-export type TriggerType = "arrival" | "departure";
+export type DismissMode = "standard" | "geofence";
+export type GeofenceCondition = "arrival" | "departure";
 
 export interface Alarm {
   id: string;
   label: string;
-  latitude: number;
-  longitude: number;
-  radius: number; // meters
-  trigger: TriggerType;
-  armed: boolean;
-  triggered: boolean; // condition currently satisfied / ringing
+  hour: number; // 0-23
+  minute: number; // 0-59
+  repeatDays: number[]; // 0=Sun .. 6=Sat, empty = one-time
+  soundEnabled: boolean;
+  enabled: boolean;
+  notifIds: string[];
+  // Dismiss lock: how the ringing alarm can be turned off.
+  dismissMode: DismissMode;
+  // Geofence dismiss target (used when dismissMode === "geofence")
+  latitude?: number;
+  longitude?: number;
+  radius?: number; // meters
+  condition?: GeofenceCondition; // arrive at / leave the zone to dismiss
   createdAt: number;
 }
 
@@ -21,9 +29,11 @@ export interface Zone {
 }
 
 export type LogType =
+  | "RING"
+  | "DISMISS"
+  | "SNOOZE"
   | "ENTRY"
   | "EXIT"
-  | "LOCKOUT"
   | "ARMED"
   | "DISARMED"
   | "SYSTEM";
