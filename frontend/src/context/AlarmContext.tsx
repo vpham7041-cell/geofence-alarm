@@ -19,6 +19,7 @@ import { Alarm, LogEvent, LogType, Zone } from "@/src/types";
 const K_ALARMS = "am.alarms";
 const K_ZONES = "am.zones";
 const K_LOGS = "am.logs";
+const K_PERSIST = "am.persistentStatus";
 
 // expo-notifications is intentionally NOT statically imported. On Android inside
 // Expo Go (SDK 53+) the module logs a prominent "push notifications removed from
@@ -85,6 +86,8 @@ interface AlarmContextValue {
   setMockPosition: (c: Coord | null) => void;
   startLocationWatch: () => Promise<void>;
   stopLocationWatch: () => void;
+  persistentStatus: boolean;
+  setPersistentStatus: (on: boolean) => void;
 }
 
 const Ctx = createContext<AlarmContextValue | null>(null);
@@ -105,6 +108,7 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
     Location.PermissionStatus | "undetermined"
   >("undetermined");
   const [canAskAgain, setCanAskAgain] = useState(true);
+  const [persistentStatus, setPersistentStatusState] = useState(true);
 
   const alarmsRef = useRef<Alarm[]>([]);
   alarmsRef.current = alarms;
@@ -115,14 +119,16 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     (async () => {
-      const [a, z, l] = await Promise.all([
+      const [a, z, l, p] = await Promise.all([
         storage.getItem<Alarm[]>(K_ALARMS, []),
         storage.getItem<Zone[]>(K_ZONES, []),
         storage.getItem<LogEvent[]>(K_LOGS, []),
+        storage.getItem<boolean>(K_PERSIST, true),
       ]);
       setAlarms((a as Alarm[]) ?? []);
       setZones((z as Zone[]) ?? []);
       setLogs((l as LogEvent[]) ?? []);
+      setPersistentStatusState(p === null ? true : (p as boolean));
       setLoading(false);
     })();
   }, []);
@@ -391,6 +397,19 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
     storage.setItem(K_LOGS, []);
   }, []);
 
+  const setPersistentStatus = useCallback((on: boolean) => {
+    setPersistentStatusState(on);
+    storage.setItem(K_PERSIST, on);
+  }, []);
+
+  // Always-on operational notification — shown even when NO alarm is enabled,
+  // so the app keeps a persistent footprint and alarms trigger reliably.
+  useEffect(() => {
+    if (loading) return;
+    if (persistentStatus) presentStatus(alarms.filter((a) => a.enabled).length);
+    else dismissStatus();
+  }, [alarms, persistentStatus, loading]);
+
   const value = useMemo<AlarmContextValue>(
     () => ({
       loading,
@@ -417,6 +436,8 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       setMockPosition,
       startLocationWatch,
       stopLocationWatch,
+      persistentStatus,
+      setPersistentStatus,
     }),
     [
       loading,
@@ -443,6 +464,8 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       setMockPosition,
       startLocationWatch,
       stopLocationWatch,
+      persistentStatus,
+      setPersistentStatus,
     ],
   );
 
@@ -569,5 +592,58 @@ async function cancelIds(ids: string[]) {
     } catch {
       /* ignore */
     }
+  }
+}
+
+// ---- persistent operational (status) notification ----
+async function statusChannel() {
+  if (!Notifications || Platform.OS !== "android") return;
+  const N = Notifications;
+  try {
+    await N.setNotificationChannelAsync("status", {
+      name: "Operational Status",
+      importance: N.AndroidImportance.LOW,
+      lockscreenVisibility: N.AndroidNotificationVisibility.PUBLIC,
+      showBadge: false,
+    });
+  } catch {
+    /* ignore */
+  }
+}
+
+async function presentStatus(enabledCount: number) {
+  if (!Notifications) return;
+  const N = Notifications;
+  try {
+    const ok = await ensureNotifPerm();
+    if (!ok) return;
+    await statusChannel();
+    await N.scheduleNotificationAsync({
+      identifier: "am-status",
+      content: {
+        title: "ALARM-MANAGER · OPERATIONAL",
+        body:
+          enabledCount > 0
+            ? `${enabledCount} alarm(s) armed · monitoring active`
+            : "Standing by — ready to trigger alarms",
+        sticky: true,
+        autoDismiss: false,
+        color: "#00FF66",
+        ...(Platform.OS === "android" ? { channelId: "status" } : {}),
+      } as any,
+      trigger: null,
+    });
+  } catch {
+    /* ignore */
+  }
+}
+
+async function dismissStatus() {
+  if (!Notifications) return;
+  try {
+    await Notifications.dismissNotificationAsync("am-status");
+    await Notifications.cancelScheduledNotificationAsync("am-status");
+  } catch {
+    /* ignore */
   }
 }

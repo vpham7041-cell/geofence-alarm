@@ -14,7 +14,9 @@
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "Track your distance to alarm zones",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "Trigger geofence alarms in the background",
-        "UIBackgroundModes": ["location"]
+        "UIBackgroundModes": [
+          "location"
+        ]
       }
     },
     "android": {
@@ -41,6 +43,12 @@
     },
     "plugins": [
       "expo-router",
+      [
+        "@rnmapbox/maps",
+        {
+          "RNMapboxMapsVersion": "11.13.0"
+        }
+      ],
       [
         "expo-splash-screen",
         {
@@ -76,7 +84,8 @@
             "./assets/fonts/JetBrainsMono-Bold.ttf"
           ]
         }
-      ]
+      ],
+      "@rnmapbox/maps"
     ],
     "experiments": {
       "typedRoutes": true

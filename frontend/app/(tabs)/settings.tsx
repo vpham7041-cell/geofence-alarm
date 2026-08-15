@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Linking, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { COLORS, FONT_SIZE, RADIUS, SPACING } from "@/src/theme/tokens";
@@ -20,6 +20,8 @@ export default function Settings() {
     deleteAlarm,
     deleteZone,
     clearLogs,
+    persistentStatus,
+    setPersistentStatus,
   } = useAlarms();
   const toast = useToast();
   const [confirmPurge, setConfirmPurge] = useState(false);
@@ -77,7 +79,13 @@ export default function Settings() {
 
         {/* system */}
         <Group title="OPERATIONAL FOOTPRINT">
-          <InfoRow icon="bell-ring-outline" label="PERSISTENT NOTIFICATION" value="ENABLED" />
+          <ToggleRow
+            icon="bell-ring-outline"
+            label="PERSISTENT NOTIFICATION"
+            hint="Keeps an un-dismissible status card so alarms fire even when the app is closed"
+            value={persistentStatus}
+            onValueChange={setPersistentStatus}
+          />
           <InfoRow icon="battery-charging-medium" label="DYNAMIC TRACKING" value="ON-DEMAND" />
           <InfoRow icon="lock-outline" label="COMMITMENT LOCKOUT" value="ARRIVE / DEPART" />
         </Group>
@@ -119,6 +127,39 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
         {title}
       </Mono>
       <View style={styles.group}>{children}</View>
+    </View>
+  );
+}
+
+function ToggleRow({
+  icon,
+  label,
+  hint,
+  value,
+  onValueChange,
+}: {
+  icon: keyof typeof MaterialCommunityIcons.glyphMap;
+  label: string;
+  hint: string;
+  value: boolean;
+  onValueChange: (v: boolean) => void;
+}) {
+  return (
+    <View style={{ gap: SPACING.xs }}>
+      <View style={styles.infoRow}>
+        <MaterialCommunityIcons name={icon} size={18} color={COLORS.brand} />
+        <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary} style={{ flex: 1 }}>
+          {label}
+        </Mono>
+        <Switch
+          testID="settings-persistent-toggle"
+          value={value}
+          onValueChange={onValueChange}
+          trackColor={{ false: COLORS.surfaceTertiary, true: COLORS.brandTertiary }}
+          thumbColor={value ? COLORS.brand : COLORS.onSurfaceSecondary}
+        />
+      </View>
+      <Mono size={10} color={COLORS.onSurfaceSecondary}>{hint}</Mono>
     </View>
   );
 }

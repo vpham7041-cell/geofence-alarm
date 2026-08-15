@@ -1,0 +1,30 @@
+{
+  "summary": "Frontend-only regression on public preview URL (390x844) covering: (a) Mapbox migration crash-fix for geofence alarm creation, (b) new PERSISTENT NOTIFICATION toggle in Settings, (c) unchanged standard + geofence ring flows. RESULT: 0 page errors, 0 console errors across the entire session; only the two pre-existing cosmetic RN-Web warnings ('shadow*' deprecated / 'props.pointerEvents' deprecated) — identical to iteration_3, unrelated to this change. FLOW 1 (crash-fix, PRIMARY): empty-new-alarm -> editor-label-input filled -> dismiss-geofence toggled -> geofence-map fallback rendered ('MAPBOX RENDERS IN NATIVE BUILD' as designed on web), editor-radius-slider + use-current + cond-arrival + cond-departure all present and interactive -> editor-save creates alarm-card-<id> with 'GEO-LOCKED 1' summary + 'ARRIVE TO DISMISS' chip. NO CRASH. FLOW 2 (settings-persistent-toggle): Settings tab shows 'PERSISTENT NOTIFICATION' Switch (testID present, defaults ON — green thumb), tapping OFF then ON succeeds silently, no console errors emitted. FLOW 3 (standard ring): alarm-preview-<id> on standard alarm -> ALARM PREVIEW badge, ring-dismiss aria-disabled=null (enabled immediately), tap dismisses back to dashboard. FLOW 4 (geofence ring): alarm-preview-<id> on geofence alarm -> 'DISMISS LOCKED' banner, ring-dismiss aria-disabled=true, ring-simulate present; tap ring-simulate -> DIST TO TARGET '0 M', 'DISMISS UNLOCKED' visible, ring-dismiss aria-disabled=null, dismiss returns to dashboard. Alarm cards, previews, and toggles all work without crash. Ring flows for both dismiss modes remain fully functional after the Mapbox swap.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "global", "issues": [
+        "Non-blocking (carried over from iteration_2/3): 'shadow*' style props deprecated on web (FAB / iconWrap shadow keys) and Animated.View pointerEvents used as a prop instead of style in ring.tsx. Pure RN-Web console warnings, no functional impact."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_4.json", "/app/test_reports/iteration_3.json"],
+  "action_items": [
+    "None blocking. Real Mapbox map + original device crash fix can only be validated in a native/dev-client build (Expo Go / web preview intentionally render the radar-texture fallback). Optional cosmetic: migrate 'shadow*' -> 'boxShadow' and move pointerEvents onto style in ring.tsx to silence RN-Web warnings."
+  ],
+  "critical_code_review_comments": [
+    "GeofenceMap/index.tsx correctly gates @rnmapbox/maps behind !IS_EXPO_GO && TOKEN with a try/catch around require(), and always falls back to the radar view. On web the sibling index.web.tsx renders the same fallback via Metro's platform resolution. Safe against previous PROVIDER_GOOGLE crash root cause.",
+    "AlarmContext.tsx K_PERSIST storage key is loaded on mount (defaults to true when null), and the persistentStatus/presentStatus effect fires after loading=false — behaviour is idempotent and gated behind !Notifications no-op on web. persistentStatus + setPersistentStatus are exposed on the context value but were omitted from the TypeScript AlarmContextValue interface (lines 62-89) — minor typing gap; runtime works because the object is returned via useMemo without a strict cast. Recommend adding `persistentStatus: boolean; setPersistentStatus: (on: boolean) => void;` to AlarmContextValue for type safety.",
+    "settings.tsx destructures persistentStatus/setPersistentStatus from useAlarms() without a TS error only because the context interface is loose — see above. ToggleRow renders a Switch with testID='settings-persistent-toggle' and hint text as required."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "100%"},
+  "seed_data_creation": "None — AsyncStorage / localStorage only; each preview session starts empty.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Mapbox swap verified on web preview: no crash, no console errors, geofence-map fallback renders as expected with 'MAPBOX RENDERS IN NATIVE BUILD' readout and web-map-nudge button. Live Mapbox tiles + original Android crash fix are only observable in a native/dev-client build — must be validated by the user on their device. Persistent-notification code path is a runtime no-op on web (SKIP_NOTIF=true), so the toggle is only visually verifiable here; the underlying scheduleNotificationAsync('am-status') sticky notification requires a native build to observe. TypeScript AlarmContextValue interface is missing persistentStatus/setPersistentStatus fields — main agent should tighten typing.",
+  "rca_of_issue": "N/A — regression/feature verification. Prior crash root cause (react-native-maps PROVIDER_GOOGLE requiring a Google Maps API key) is mitigated by replacing the map with @rnmapbox/maps (Mapbox token) behind an IS_EXPO_GO / TOKEN / try-catch guard, plus a platform-specific web fallback. All exercised flows are crash-free on the public web preview."
+}
