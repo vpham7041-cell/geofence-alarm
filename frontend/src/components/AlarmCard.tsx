@@ -61,6 +61,7 @@ export default function AlarmCard({ alarm, onToggle, onPress, onPreview }: Props
             testID={`alarm-toggle-${alarm.id}`}
             value={alarm.enabled}
             onValueChange={onToggle}
+            disabled={!!alarm.locked}
             trackColor={{ false: COLORS.surfaceTertiary, true: COLORS.brandTertiary }}
             thumbColor={alarm.enabled ? COLORS.brand : COLORS.onSurfaceSecondary}
           />
@@ -106,6 +107,12 @@ export default function AlarmCard({ alarm, onToggle, onPress, onPreview }: Props
             {dismissLabel}
           </Mono>
         </View>
+        {alarm.locked && (
+          <View style={[styles.dismissBadge, { borderColor: COLORS.error }]}>
+            <MaterialCommunityIcons name="lock" size={13} color={COLORS.error} />
+            <Mono size={10} color={COLORS.error} weight="bold">LOCKED</Mono>
+          </View>
+        )}
       </View>
     </Pressable>
   );

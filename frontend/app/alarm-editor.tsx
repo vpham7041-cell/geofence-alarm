@@ -39,6 +39,11 @@ export default function AlarmEditor() {
   });
   const [radius, setRadius] = useState(editing?.radius ?? 150);
   const [condition, setCondition] = useState<GeofenceCondition>(editing?.condition ?? "arrival");
+  const wasLocked = !!editing?.locked;
+  const minLead = editing?.lockLeadMinutes ?? 0;
+  const [locked, setLocked] = useState(wasLocked);
+  const [lockLead, setLockLead] = useState(editing?.lockLeadMinutes ?? 120);
+  const fmtLead = (m: number) => `${Math.floor(m / 60)}H ${m % 60}M`;
 
   const bump = (fn: () => void) => {
     Haptics.selectionAsync().catch(() => {});
@@ -64,6 +69,13 @@ export default function AlarmEditor() {
   };
 
   const save = async () => {
+    if (editing && wasLocked) {
+      // Immutable: only allow increasing the lock lead time.
+      await updateAlarm(editing.id, { lockLeadMinutes: Math.max(minLead, lockLead) });
+      toast("LOCK EXTENDED — ALARM STILL LOCKED", "warning");
+      router.back();
+      return;
+    }
     const payload = {
       label: label.trim(),
       hour,
@@ -75,6 +87,8 @@ export default function AlarmEditor() {
       longitude: dismissMode === "geofence" ? coord.longitude : undefined,
       radius: dismissMode === "geofence" ? Math.round(radius) : undefined,
       condition: dismissMode === "geofence" ? condition : undefined,
+      locked,
+      lockLeadMinutes: locked ? lockLead : 0,
     };
     if (editing) {
       await updateAlarm(editing.id, payload);
@@ -104,10 +118,12 @@ export default function AlarmEditor() {
         <Display size={FONT_SIZE.xl} weight="bold" style={{ letterSpacing: 1.5 }}>
           {editing ? "EDIT ALARM" : "NEW ALARM"}
         </Display>
-        {editing ? (
+        {editing && !wasLocked ? (
           <Pressable testID="editor-delete" onPress={remove} hitSlop={12}>
             <MaterialCommunityIcons name="trash-can-outline" size={24} color={COLORS.error} />
           </Pressable>
+        ) : editing && wasLocked ? (
+          <MaterialCommunityIcons name="lock" size={22} color={COLORS.error} />
         ) : (
           <View style={{ width: 24 }} />
         )}
@@ -253,6 +269,42 @@ export default function AlarmEditor() {
           </View>
         )}
 
+        <Section label="COMMITMENT LOCK (IRREVERSIBLE)">
+          <View style={styles.soundRow}>
+            <View style={styles.rowGap}>
+              <MaterialCommunityIcons name={locked ? "lock" : "lock-open-variant"} size={18} color={locked ? COLORS.error : COLORS.brand} />
+              <Mono color={COLORS.onSurface}>{wasLocked ? "LOCKED — CANNOT UNDO" : "LOCK THIS ALARM"}</Mono>
+            </View>
+            <Switch
+              testID="lock-toggle"
+              value={locked}
+              disabled={wasLocked}
+              onValueChange={setLocked}
+              trackColor={{ false: COLORS.surfaceTertiary, true: "#5a1a1a" }}
+              thumbColor={locked ? COLORS.error : COLORS.onSurfaceSecondary}
+            />
+          </View>
+          {locked && (
+            <View style={styles.soundRow}>
+              <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>LOCK STARTS BEFORE ALARM</Mono>
+              <View style={styles.rowGap}>
+                <Pressable testID="lock-minus" onPress={() => setLockLead((v) => Math.max(minLead, v - 30))} hitSlop={8} style={styles.chev}>
+                  <MaterialCommunityIcons name="minus" size={20} color={lockLead <= minLead ? COLORS.onSurfaceSecondary : COLORS.brand} />
+                </Pressable>
+                <Mono testID="lock-lead" color={COLORS.error} weight="bold">{fmtLead(lockLead)}</Mono>
+                <Pressable testID="lock-plus" onPress={() => setLockLead((v) => Math.min(720, v + 30))} hitSlop={8} style={styles.chev}>
+                  <MaterialCommunityIcons name="plus" size={20} color={COLORS.brand} />
+                </Pressable>
+              </View>
+            </View>
+          )}
+          <Mono size={10} color={COLORS.error}>
+            {wasLocked
+              ? "This alarm is locked: it can't be disabled, deleted, edited, or shortened — you may only EXTEND the lock."
+              : "Once saved with lock ON you cannot unlock, shorten, disable, edit, or delete it — only extend (up to 12H)."}
+          </Mono>
+        </Section>
+
         <Mono size={FONT_SIZE.sm} color={COLORS.warning}>
           {"⚠ Alarms fire even when the app is closed on a published/native build. Expo Go & web preview may not fire in the background."}
         </Mono>
@@ -260,7 +312,7 @@ export default function AlarmEditor() {
 
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
         <View style={[styles.footer, { paddingBottom: insets.bottom + SPACING.md }]}>
-          <TacticalButton testID="editor-save" label={editing ? "UPDATE ALARM" : "SET ALARM"} onPress={save} />
+          <TacticalButton testID="editor-save" label={wasLocked ? "EXTEND LOCK" : editing ? "UPDATE ALARM" : "SET ALARM"} onPress={save} />
         </View>
       </KeyboardStickyView>
     </View>

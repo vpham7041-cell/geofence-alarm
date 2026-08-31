@@ -297,7 +297,15 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
     async (id, patch) => {
       const cur = alarmsRef.current.find((a) => a.id === id);
       if (!cur) return;
-      const merged: Alarm = { ...cur, ...patch };
+      // Immutable once locked: force locked on, never allow decreasing lead time.
+      const safePatch = { ...patch };
+      if (cur.locked) {
+        safePatch.locked = true;
+        safePatch.enabled = true;
+        const nextLead = Math.max(cur.lockLeadMinutes ?? 0, patch.lockLeadMinutes ?? 0);
+        safePatch.lockLeadMinutes = nextLead;
+      }
+      const merged: Alarm = { ...cur, ...safePatch };
       await cancelIds(cur.notifIds || []);
       const ids = merged.enabled ? await scheduleAlarm(merged) : [];
       persistAlarms(
@@ -310,6 +318,10 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   const toggleAlarm: AlarmContextValue["toggleAlarm"] = useCallback(
     async (id, enabled) => {
       const a = alarmsRef.current.find((x) => x.id === id);
+      if (a?.locked) {
+        addLog("SYSTEM", `LOCK ACTIVE — CANNOT DISABLE :: ${pad(a.hour)}:${pad(a.minute)}`);
+        return;
+      }
       await updateAlarm(id, { enabled });
       if (a)
         addLog(
@@ -323,6 +335,10 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   const deleteAlarm: AlarmContextValue["deleteAlarm"] = useCallback(
     async (id) => {
       const a = alarmsRef.current.find((x) => x.id === id);
+      if (a?.locked) {
+        addLog("SYSTEM", `LOCK ACTIVE — CANNOT DELETE :: ${pad(a.hour)}:${pad(a.minute)}`);
+        return;
+      }
       if (a) await cancelIds(a.notifIds || []);
       persistAlarms(alarmsRef.current.filter((x) => x.id !== id));
       if (a) addLog("SYSTEM", `ALARM DELETED :: ${pad(a.hour)}:${pad(a.minute)}`);

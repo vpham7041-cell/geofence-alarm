@@ -17,6 +17,9 @@ export interface Alarm {
   longitude?: number;
   radius?: number; // meters
   condition?: GeofenceCondition; // arrive at / leave the zone to dismiss
+  // Anti-cheat commitment lock (irreversible once saved)
+  locked?: boolean;
+  lockLeadMinutes?: number; // how long before alarm time the lock engages (0..720)
   createdAt: number;
 }
 

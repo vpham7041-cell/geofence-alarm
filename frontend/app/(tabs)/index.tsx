@@ -39,6 +39,11 @@ export default function OpsDashboard() {
   }, [alarms]);
 
   const handleToggle = async (id: string, next: boolean) => {
+    const a = alarms.find((x) => x.id === id);
+    if (a?.locked) {
+      toast("ALARM LOCKED — CANNOT DISABLE", "error");
+      return;
+    }
     await toggleAlarm(id, next);
     toast(next ? "ALARM ENABLED" : "ALARM DISABLED", next ? "success" : "warning");
   };
