@@ -53,3 +53,9 @@ persistent notifications, commitment lockouts, and dynamic location tracking. Ta
 ## Next Tasks
 - Add expo-audio looping ringtone on the ring screen.
 - Verify closed-app firing + geofence dismiss on a native build.
+
+## Deployment fixes (2026-06) — Android build + backend health
+- Android EAS build failed in PREBUILD: react-native-alarm-scheduler@0.3.0 config plugin bug (passed modResults.manifest instead of modResults to @expo/config-plugins addPermission). Fixed via patch-package -> patches/react-native-alarm-scheduler+0.3.0.patch, applied by new "postinstall": "patch-package" script (EAS reapplies on install).
+- Deduped duplicate expo-file-system (added resolutions "expo-file-system":"19.0.24").
+- Added app-level unprefixed GET /health -> 200 in backend/server.py (container health probe was 404ing).
+- ACTION REQUIRED BY USER: Redeploy (Publish) to ship these code changes, then regenerate the Android build. Preview cannot validate the native build.

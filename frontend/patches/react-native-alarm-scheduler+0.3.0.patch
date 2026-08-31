@@ -1,0 +1,30 @@
+diff --git a/node_modules/react-native-alarm-scheduler/app.plugin.js b/node_modules/react-native-alarm-scheduler/app.plugin.js
+index 359511d..3e49b87 100644
+--- a/node_modules/react-native-alarm-scheduler/app.plugin.js
++++ b/node_modules/react-native-alarm-scheduler/app.plugin.js
+@@ -24,17 +24,20 @@ const withExpoAlarm = (config, props = {}) => {
+   const iosAlarmSounds = normalizeIosAlarmSounds(props.iosAlarmSounds);
+ 
+   config = withAndroidManifest(config, (modConfig) => {
+-    const manifest = modConfig.modResults.manifest;
++    const androidManifest = modConfig.modResults;
++    if (!androidManifest.manifest['uses-permission']) {
++      androidManifest.manifest['uses-permission'] = [];
++    }
+     if (addExactAlarmPermission) {
+-      AndroidConfig.Permissions.addPermission(manifest, 'android.permission.SCHEDULE_EXACT_ALARM');
++      AndroidConfig.Permissions.addPermission(androidManifest, 'android.permission.SCHEDULE_EXACT_ALARM');
+     }
+     if (addNotificationPermission) {
+-      AndroidConfig.Permissions.addPermission(manifest, 'android.permission.POST_NOTIFICATIONS');
++      AndroidConfig.Permissions.addPermission(androidManifest, 'android.permission.POST_NOTIFICATIONS');
+     }
+     if (addUseExactAlarmPermission) {
+-      AndroidConfig.Permissions.addPermission(manifest, 'android.permission.USE_EXACT_ALARM');
++      AndroidConfig.Permissions.addPermission(androidManifest, 'android.permission.USE_EXACT_ALARM');
+     }
+-    AndroidConfig.Permissions.addPermission(manifest, 'com.android.alarm.permission.SET_ALARM');
++    AndroidConfig.Permissions.addPermission(androidManifest, 'com.android.alarm.permission.SET_ALARM');
+     return modConfig;
+   });
+ 
