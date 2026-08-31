@@ -80,7 +80,17 @@
           ]
         }
       ],
-      "@rnmapbox/maps"
+      "expo-audio",
+      [
+        "react-native-alarm-scheduler",
+        {
+          "alarmKitUsageDescription": "Ring alarms until you reach your zone",
+          "addExactAlarmPermission": true,
+          "addUseExactAlarmPermission": true,
+          "addNotificationPermission": true
+        }
+      ],
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true

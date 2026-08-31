@@ -101,3 +101,25 @@
 #====================================================================================================
 # Testing Data - Main Agent and testing sub agent both should log testing data below this section
 #====================================================================================================
+## Native alarm reliability integration (fork) — 2026-06 (June)
+Added 3 native plugins (Android-only target):
+- react-native-alarm-scheduler: real AlarmManager alarm, full-screen lock-screen ring, rings indefinitely (maxRingDurationSeconds:0), enforceVolume, openAppOnly for geofence lockout, completeNativeAlarmAsync to stop.
+- expo-document-picker + expo-file-system: pick ANY audio file, copied to documentDirectory, stored as customSoundUri (fed to native alarm android.soundUri).
+- react-native-volume-manager + expo-audio: force alarm volume 100% & intercept volume buttons on ring screen; in-app custom-sound playback fallback for preview.
+All native modules are guarded (no-op on web/Expo Go) — preview path falls back to expo-notifications and behaves unchanged.
+New files: src/utils/nativeAlarm.ts, src/utils/customSound.ts, src/utils/ringtone.ts.
+Edited: types.ts (customSoundUri/Name), AlarmContext.tsx (native schedule/cancel/snooze + handoff reconcile), ring.tsx (volume/audio/complete), alarm-editor.tsx (custom sound picker UI), app.json (plugin config, removed duplicate mapbox plugin).
+
+NOTE: Native behavior (lock-screen alarm, volume lock, SAF sound) CANNOT be validated in Expo Go/web preview — requires a fresh Android build via Publish.
+
+### test_plan (frontend regression only — native paths not testable in preview)
+- Dashboard loads; SET ALARM opens editor
+- Create a standard alarm; appears on dashboard; toggle works
+- Preview/test ring shows ring screen; DISMISS returns to dashboard
+- Geofence dismiss mode: ring stays LOCKED, simulate arrival unlocks, dismiss works
+- Immutable COMMITMENT LOCK still blocks disable/delete/edit; EXTEND LOCK works
+- CUSTOM SOUND section renders; PICK button tappable (no crash; native picker unavailable in preview is OK)
+
+### agent_communication
+- agent: main
+  message: "Added native alarm plugins with full guards. Preview path unchanged (uses expo-notifications fallback). Please run FRONTEND-ONLY regression per test_plan above. Do NOT expect native picker/volume/lock-screen to work in preview — only verify no JS regressions and that the custom-sound PICK button doesn't crash."

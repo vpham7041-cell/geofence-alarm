@@ -12,6 +12,7 @@ import { useToast } from "@/src/context/ToastContext";
 import GeofenceMap from "@/src/components/GeofenceMap";
 import { Display, Mono, TacticalButton } from "@/src/components/ui";
 import { formatCoord } from "@/src/utils/geo";
+import { pickCustomSound } from "@/src/utils/customSound";
 import { DismissMode, GeofenceCondition } from "@/src/types";
 
 const DAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
@@ -32,6 +33,8 @@ export default function AlarmEditor() {
   const [days, setDays] = useState<number[]>(editing?.repeatDays ?? []);
   const [label, setLabel] = useState(editing?.label ?? "");
   const [soundEnabled, setSoundEnabled] = useState(editing?.soundEnabled ?? true);
+  const [customSoundUri, setCustomSoundUri] = useState<string | undefined>(editing?.customSoundUri);
+  const [customSoundName, setCustomSoundName] = useState<string | undefined>(editing?.customSoundName);
   const [dismissMode, setDismissMode] = useState<DismissMode>(editing?.dismissMode ?? "standard");
   const [coord, setCoord] = useState({
     latitude: editing?.latitude ?? DEFAULT_COORD.latitude,
@@ -43,7 +46,8 @@ export default function AlarmEditor() {
   const minLead = editing?.lockLeadMinutes ?? 0;
   const [locked, setLocked] = useState(wasLocked);
   const [lockLead, setLockLead] = useState(editing?.lockLeadMinutes ?? 120);
-  const fmtLead = (m: number) => `${Math.floor(m / 60)}H ${m % 60}M`;
+  const lockMin = Math.max(60, minLead); // 1H floor, and never below an existing lock
+  const lockHours = Math.round(lockLead / 60);
 
   const bump = (fn: () => void) => {
     Haptics.selectionAsync().catch(() => {});
@@ -68,6 +72,23 @@ export default function AlarmEditor() {
     } else toast("GPS FIX UNAVAILABLE", "error");
   };
 
+  const pickSound = async () => {
+    const r = await pickCustomSound();
+    if (r) {
+      setCustomSoundUri(r.uri);
+      setCustomSoundName(r.name);
+      toast(`SOUND: ${r.name.toUpperCase()}`, "success");
+    } else {
+      toast("NO SOUND SELECTED", "info");
+    }
+  };
+
+  const clearSound = () => {
+    setCustomSoundUri(undefined);
+    setCustomSoundName(undefined);
+    toast("DEFAULT ALARM SOUND", "info");
+  };
+
   const save = async () => {
     if (editing && wasLocked) {
       // Immutable: only allow increasing the lock lead time.
@@ -82,6 +103,8 @@ export default function AlarmEditor() {
       minute,
       repeatDays: days,
       soundEnabled,
+      customSoundUri,
+      customSoundName,
       dismissMode,
       latitude: dismissMode === "geofence" ? coord.latitude : undefined,
       longitude: dismissMode === "geofence" ? coord.longitude : undefined,
@@ -186,6 +209,34 @@ export default function AlarmEditor() {
           <Switch testID="editor-sound-toggle" value={soundEnabled} onValueChange={setSoundEnabled} trackColor={{ false: COLORS.surfaceTertiary, true: COLORS.brandTertiary }} thumbColor={soundEnabled ? COLORS.brand : COLORS.onSurfaceSecondary} />
         </View>
 
+        {/* custom sound from device storage */}
+        {soundEnabled && (
+          <Section label="CUSTOM SOUND">
+            <View style={styles.soundRow}>
+              <View style={[styles.rowGap, { flex: 1, marginRight: SPACING.sm }]}>
+                <MaterialCommunityIcons name={customSoundUri ? "music-note" : "music-note-off"} size={18} color={customSoundUri ? COLORS.brand : COLORS.onSurfaceSecondary} />
+                <Mono size={FONT_SIZE.sm} color={COLORS.onSurface} numberOfLines={1} style={{ flexShrink: 1 }}>
+                  {customSoundName ? customSoundName.toUpperCase() : "DEFAULT ALARM RINGTONE"}
+                </Mono>
+              </View>
+              <View style={styles.rowGap}>
+                {customSoundUri && (
+                  <Pressable testID="clear-sound" onPress={clearSound} hitSlop={8} style={styles.chev}>
+                    <MaterialCommunityIcons name="close-circle-outline" size={20} color={COLORS.error} />
+                  </Pressable>
+                )}
+                <Pressable testID="pick-sound" onPress={pickSound} style={styles.actionChip}>
+                  <MaterialCommunityIcons name="folder-music-outline" size={16} color={COLORS.brand} />
+                  <Mono size={FONT_SIZE.sm} color={COLORS.onSurface}>PICK</Mono>
+                </Pressable>
+              </View>
+            </View>
+            <Mono size={10} color={COLORS.onSurfaceSecondary}>
+              // PICK ANY AUDIO FILE FROM YOUR DEVICE · PLAYS ON THE NATIVE BUILD ALARM
+            </Mono>
+          </Section>
+        )}
+
         {/* dismiss method */}
         <Section label="DISMISS METHOD">
           <View style={styles.segment}>
@@ -285,16 +336,26 @@ export default function AlarmEditor() {
             />
           </View>
           {locked && (
-            <View style={styles.soundRow}>
+            <View style={{ gap: SPACING.sm }}>
               <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>LOCK STARTS BEFORE ALARM</Mono>
-              <View style={styles.rowGap}>
-                <Pressable testID="lock-minus" onPress={() => setLockLead((v) => Math.max(minLead, v - 30))} hitSlop={8} style={styles.chev}>
-                  <MaterialCommunityIcons name="minus" size={20} color={lockLead <= minLead ? COLORS.onSurfaceSecondary : COLORS.brand} />
-                </Pressable>
-                <Mono testID="lock-lead" color={COLORS.error} weight="bold">{fmtLead(lockLead)}</Mono>
-                <Pressable testID="lock-plus" onPress={() => setLockLead((v) => Math.min(720, v + 30))} hitSlop={8} style={styles.chev}>
-                  <MaterialCommunityIcons name="plus" size={20} color={COLORS.brand} />
-                </Pressable>
+              <View style={styles.radiusRow}>
+                <Display testID="lock-lead" size={FONT_SIZE["3xl"]} weight="bold" color={COLORS.error}>{lockHours}</Display>
+                <Mono size={FONT_SIZE.lg} color={COLORS.onSurfaceSecondary} style={{ marginBottom: 6 }}>{lockHours === 1 ? "HOUR" : "HOURS"} EARLY</Mono>
+              </View>
+              <Slider
+                testID="lock-lead-slider"
+                minimumValue={lockMin}
+                maximumValue={720}
+                step={60}
+                value={lockLead}
+                onValueChange={(v) => { setLockLead(v); Haptics.selectionAsync().catch(() => {}); }}
+                minimumTrackTintColor={COLORS.error}
+                maximumTrackTintColor={COLORS.surfaceTertiary}
+                thumbTintColor={COLORS.error}
+              />
+              <View style={styles.sliderScale}>
+                <Mono size={10} color={COLORS.onSurfaceSecondary}>{Math.round(lockMin / 60)}H</Mono>
+                <Mono size={10} color={COLORS.onSurfaceSecondary}>12H</Mono>
               </View>
             </View>
           )}
@@ -380,5 +441,6 @@ const styles = StyleSheet.create({
   chipRow: { gap: SPACING.sm, paddingVertical: SPACING.sm },
   chip: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: SPACING.xs, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.pill, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, backgroundColor: COLORS.surfaceSecondary },
   radiusRow: { flexDirection: "row", alignItems: "flex-end", gap: SPACING.sm },
+  sliderScale: { flexDirection: "row", justifyContent: "space-between" },
   footer: { backgroundColor: COLORS.surface, borderTopWidth: 1, borderTopColor: COLORS.border, paddingHorizontal: SPACING.lg, paddingTop: SPACING.md },
 });

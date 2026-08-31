@@ -8,6 +8,9 @@ export interface Alarm {
   minute: number; // 0-59
   repeatDays: number[]; // 0=Sun .. 6=Sat, empty = one-time
   soundEnabled: boolean;
+  // Custom alarm sound picked from device storage (persisted file:// / content:// URI)
+  customSoundUri?: string;
+  customSoundName?: string;
   enabled: boolean;
   notifIds: string[];
   // Dismiss lock: how the ringing alarm can be turned off.

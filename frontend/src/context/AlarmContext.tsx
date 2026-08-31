@@ -7,12 +7,13 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Platform } from "react-native";
+import { Platform, AppState } from "react-native";
 import * as Location from "expo-location";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import type * as NotificationsModule from "expo-notifications";
 import { router } from "expo-router";
 import { storage } from "@/src/utils/storage";
+import { nativeAlarm } from "@/src/utils/nativeAlarm";
 import { haversine, Coord } from "@/src/utils/geo";
 import { Alarm, LogEvent, LogType, Zone } from "@/src/types";
 
@@ -306,7 +307,7 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
         safePatch.lockLeadMinutes = nextLead;
       }
       const merged: Alarm = { ...cur, ...safePatch };
-      await cancelIds(cur.notifIds || []);
+      await cancelAlarmSchedule(cur);
       const ids = merged.enabled ? await scheduleAlarm(merged) : [];
       persistAlarms(
         alarmsRef.current.map((a) => (a.id === id ? { ...merged, notifIds: ids } : a)),
@@ -339,7 +340,7 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
         addLog("SYSTEM", `LOCK ACTIVE — CANNOT DELETE :: ${pad(a.hour)}:${pad(a.minute)}`);
         return;
       }
-      if (a) await cancelIds(a.notifIds || []);
+      if (a) await cancelAlarmSchedule(a);
       persistAlarms(alarmsRef.current.filter((x) => x.id !== id));
       if (a) addLog("SYSTEM", `ALARM DELETED :: ${pad(a.hour)}:${pad(a.minute)}`);
     },
@@ -391,6 +392,32 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       recv.remove();
       resp.remove();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Native alarm handoff — when a full-screen native alarm fires and the user
+  // opens the app, route to the ring screen. Reconciled on mount and on every
+  // foreground because the alarm often fires while JS isn't running.
+  useEffect(() => {
+    if (!nativeAlarm.available) return;
+    const route = async () => {
+      const id = await nativeAlarm.pendingAlarmId();
+      if (!id) return;
+      const base = id.split("#")[0];
+      const a = alarmsRef.current.find((x) => x.id === base);
+      if (a)
+        addLog(
+          "RING",
+          `ALARM RINGING :: ${pad(a.hour)}:${pad(a.minute)} ${a.label ? a.label.toUpperCase() : ""}`.trim(),
+        );
+      router.push({ pathname: "/ring", params: { alarmId: base } });
+      await nativeAlarm.clearHandoff();
+    };
+    route();
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "active") route();
+    });
+    return () => sub.remove();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -540,6 +567,10 @@ function alarmContent(
 }
 
 async function scheduleAlarm(a: Alarm): Promise<string[]> {
+  if (nativeAlarm.available) {
+    const ok = await nativeAlarm.schedule(a);
+    return ok ? [a.id] : [];
+  }
   if (!Notifications) return [];
   const N = Notifications;
   try {
@@ -580,6 +611,10 @@ async function scheduleAlarm(a: Alarm): Promise<string[]> {
 }
 
 async function scheduleSnooze(a: Alarm, minutes: number): Promise<string | null> {
+  if (nativeAlarm.available) {
+    const ok = await nativeAlarm.scheduleSnooze(a, minutes);
+    return ok ? a.id : null;
+  }
   if (!Notifications) return null;
   const N = Notifications;
   try {
@@ -609,6 +644,16 @@ async function cancelIds(ids: string[]) {
       /* ignore */
     }
   }
+}
+
+// Cancel whichever engine scheduled the alarm (native scheduler on a real
+// build, expo-notifications in preview).
+async function cancelAlarmSchedule(a: Alarm) {
+  if (nativeAlarm.available) {
+    await nativeAlarm.cancel(a.id);
+    return;
+  }
+  await cancelIds(a.notifIds || []);
 }
 
 // ---- persistent operational (status) notification ----

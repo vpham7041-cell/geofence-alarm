@@ -1,0 +1,33 @@
+{
+  "summary": "Frontend-only regression on the public preview (390x844) after the Android-native reliability plugin edits (react-native-alarm-scheduler, react-native-volume-manager, expo-document-picker) and AlarmContext/ring changes. All 6 requested preview flows PASS with 0 console errors and 0 page errors across the full run. FLOW 1 Dashboard: loads with EmptyState + fab-new-alarm; empty-new-alarm and fab-new-alarm both open the editor (editor-save visible). FLOW 2 Standard alarm: hour/min steppers work; label 'WAKE UP' saved via editor-save; alarm-card appears on dashboard with 'ENABLED 1 · GEO-LOCKED 0' summary; alarm-toggle-<id> flips (toast 'ALARM ENABLED/DISABLED'). FLOW 3 Preview ring (standard): alarm-preview-<id> routes to /ring; ALARM PREVIEW badge, ring-time '05:03', ring-dismiss aria-disabled=null; tap dismisses cleanly back to dashboard (nativeAlarm.complete + ringtone.stop are no-op in preview as designed — no crash). FLOW 4 Geofence LOCK: dismiss-geofence toggle sets mode; save creates card with 'ARRIVE TO DISMISS'; preview shows 'DISMISS LOCKED' (aria-disabled=true on ring-dismiss) + 'NO FIX'; tap ring-simulate -> 'DIAGNOSTIC: SIMULATED ARRIVAL' toast + 'DISMISS UNLOCKED' + DIST 0M + aria-disabled=null; ring-dismiss returns to dashboard. FLOW 5 Commitment Lock: enabling lock-toggle then editor-save produces a card with a LOCKED badge and editor-delete removed; reopening the alarm shows header lock icon and editor-save label switched to 'EXTEND LOCK' as designed. Parent handleToggle guards against disable when locked (toast 'ALARM LOCKED — CANNOT DISABLE'). FLOW 6 Custom sound: with ALARM SOUND on, the CUSTOM SOUND section renders; pick-sound is tappable and does NOT crash — shows toast 'NO SOUND SELECTED' (expo-document-picker returns canceled/undefined in web preview) and the app stays on the editor. No new regressions introduced by the native plugin guards; nativeAlarm.available and VolumeManager both correctly resolve to falsy in web preview so ring lifecycle short-circuits without errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "global", "issues": [
+        "Pre-existing / non-blocking: RN-Web still emits 'shadow*' style deprecation warnings and the 'props.pointerEvents is deprecated. Use style.pointerEvents' warning from Animated.View in ring.tsx. Same as iteration_3/4, no functional impact."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_5.json"],
+  "action_items": [
+    "None blocking. Optional cosmetic (carried from prior iterations): move Animated.View pointerEvents to style, migrate 'shadow*' -> 'boxShadow' on web to silence RN-Web deprecation warnings.",
+    "Reminder: react-native-alarm-scheduler / react-native-volume-manager / expo-document-picker foreground behaviour must be validated on a dev/production Android build — the preview intentionally no-ops them via the ExecutionEnvironment.StoreClient / Platform.OS==='web' guards."
+  ],
+  "critical_code_review_comments": [
+    "nativeAlarm.ts, ringtone.ts and customSound.ts all correctly gate the native require() behind Constants.executionEnvironment === ExecutionEnvironment.StoreClient (Expo Go) and Platform.OS === 'web'. `nativeAlarm.available` is a getter over the require()'d module so it stays falsy in preview and every call becomes a safe no-op — confirmed at runtime (0 errors).",
+    "ring.tsx: nativeAlarm.complete(alarm.id) and ringtone.forceMaxVolume/stop/restoreVolumeUI are called unconditionally on the ring lifecycle, which is fine because both surfaces are guarded internally. The AudioModule.createAudioPlayer path only fires when !nativeAlarm.available && customSoundUri — customSoundUri is undefined in preview (no way to set it), so ringtone.play is not invoked. Safe.",
+    "alarm-editor.tsx pickSound path relies on the imported pickCustomSound utility which now uses expo-file-system/legacy (documentDirectory + copyAsync). Verify that legacy sub-path still exists in the pinned expo-file-system version; if it disappears in a future SDK, the require will throw at import time and crash the editor. Current preview loads fine.",
+    "AlarmContext.tsx L11: `import Constants, { ExecutionEnvironment } from 'expo-constants'` — confirmed same guard used in three places; consider extracting a shared `isPreviewEnv` helper to remove duplication (DRY, minor).",
+    "AlarmContextValue interface (L63-92) DOES now include persistentStatus/setPersistentStatus — typing gap flagged in iteration_4 is resolved. Good."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (skipped per request)", "frontend": "100% (6/6 flows PASS)"},
+  "seed_data_creation": "None — localStorage-only; each Playwright context starts fresh.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Preview path is fully green after the Android-native reliability plugin fork. All native modules (react-native-alarm-scheduler, react-native-volume-manager, expo-document-picker) are correctly no-op-guarded and cannot be validated on the web preview — that verification must happen on a physical Android dev/production build. Recommend the user runs: (a) real alarm firing while app is killed, (b) alarm ringing on the lock screen with full-screen intent, (c) hardware volume-down defeat via VolumeManager.showNativeVolumeUI({enabled:false}), (d) actual audio file picker + soundUri playback on the AlarmManager foreground service. Persistent-status sticky notification is likewise only observable natively.",
+  "rca_of_issue": "N/A — regression verification only. No issues reproduced."
+}

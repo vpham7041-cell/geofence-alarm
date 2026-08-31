@@ -14,6 +14,8 @@ import * as Haptics from "expo-haptics";
 import { COLORS, FONT_SIZE, RADIUS, SPACING } from "@/src/theme/tokens";
 import { useAlarms } from "@/src/context/AlarmContext";
 import { useToast } from "@/src/context/ToastContext";
+import { nativeAlarm } from "@/src/utils/nativeAlarm";
+import { ringtone } from "@/src/utils/ringtone";
 import { Display, Mono, TacticalButton } from "@/src/components/ui";
 import { formatCoord, formatDistance } from "@/src/utils/geo";
 
@@ -52,11 +54,20 @@ export default function Ring() {
       if (!satisfied) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
     }, 1200);
     if (Platform.OS !== "web") Vibration.vibrate([0, 500, 300, 500], true);
+    // Force the alarm stream to max & swallow the volume buttons while ringing.
+    ringtone.forceMaxVolume();
+    // On a native build the alarm foreground service already plays the sound.
+    // In preview (Expo Go / web / test-ring) play the picked sound in-app.
+    if (!nativeAlarm.available && alarm?.soundEnabled && alarm?.customSoundUri) {
+      ringtone.play(alarm.customSoundUri);
+    }
     if (geo) startLocationWatch();
     return () => {
       cancelAnimation(scale);
       clearInterval(haptic);
       Vibration.cancel();
+      ringtone.restoreVolumeUI();
+      ringtone.stop();
       if (geo) stopLocationWatch();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -89,11 +100,15 @@ export default function Ring() {
   const canDismiss = !geo || satisfied;
   const accent = geo ? (satisfied ? COLORS.brand : COLORS.warning) : COLORS.brand;
 
-  const stop = () => Vibration.cancel();
+  const stop = () => {
+    Vibration.cancel();
+    ringtone.stop();
+  };
 
   const handleDismiss = async () => {
     if (!canDismiss) return;
     stop();
+    await nativeAlarm.complete(alarm.id);
     if (!preview && alarm.repeatDays.length === 0 && alarm.enabled) {
       await toggleAlarm(alarm.id, false);
     }
@@ -106,6 +121,7 @@ export default function Ring() {
   const handleSnooze = async () => {
     stop();
     if (!preview) {
+      await nativeAlarm.complete(alarm.id);
       await snoozeAlarm(alarm.id, 9);
       toast("SNOOZED +9 MIN", "warning");
     } else toast("PREVIEW — SNOOZE DISABLED", "info");
