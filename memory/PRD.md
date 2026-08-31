@@ -59,3 +59,8 @@ persistent notifications, commitment lockouts, and dynamic location tracking. Ta
 - Deduped duplicate expo-file-system (added resolutions "expo-file-system":"19.0.24").
 - Added app-level unprefixed GET /health -> 200 in backend/server.py (container health probe was 404ing).
 - ACTION REQUIRED BY USER: Redeploy (Publish) to ship these code changes, then regenerate the Android build. Preview cannot validate the native build.
+
+## Deployment fix v2 (2026-06) — local config plugin (definitive)
+The shared failing logs were build 108 (pre-fix). Root cause = react-native-alarm-scheduler@0.3.0 app.plugin.js crashing prebuild (passed modResults.manifest to addPermission). 
+Definitive fix (no dependency on patch-package running in EAS): created frontend/plugins/withAlarmPermissions.js (local Expo config plugin adding SCHEDULE_EXACT_ALARM, USE_EXACT_ALARM, POST_NOTIFICATIONS, SET_ALARM correctly) and replaced the "react-native-alarm-scheduler" plugin entry in app.json with "./plugins/withAlarmPermissions". Native alarm Activity/Service/Receiver still come from the library's own AndroidManifest via autolinking.
+VERIFIED locally: `expo prebuild --platform android` exits 0 with all 4 permissions in the generated manifest, using ONLY the local plugin. USER MUST redeploy (Publish) to ship; the failing logs are from the old code version.
