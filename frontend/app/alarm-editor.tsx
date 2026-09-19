@@ -158,6 +158,19 @@ export default function AlarmEditor() {
         bottomOffset={90}
         showsVerticalScrollIndicator={false}
       >
+        {wasLocked && (
+          <View style={styles.lockedBanner} testID="locked-banner">
+            <MaterialCommunityIcons name="lock" size={18} color={COLORS.error} />
+            <Mono size={FONT_SIZE.sm} color={COLORS.error} style={{ flex: 1 }}>
+              THIS ALARM IS LOCKED. TIME, DAYS, SOUND & GEOFENCE ARE FROZEN — YOU MAY ONLY EXTEND THE LOCK.
+            </Mono>
+          </View>
+        )}
+
+      <View
+        pointerEvents={wasLocked ? "none" : "auto"}
+        style={[styles.editGroup, wasLocked && styles.frozen]}
+      >
         {/* time */}
         <View style={styles.timeRow} testID="time-picker">
           <TimeCol value={hour} onUp={() => bump(() => setHour((v) => (v + 1) % 24))} onDown={() => bump(() => setHour((v) => (v + 23) % 24))} upTest="hour-up" downTest="hour-down" valueTest="hour-value" />
@@ -319,6 +332,7 @@ export default function AlarmEditor() {
             </Section>
           </View>
         )}
+      </View>
 
         <Section label="COMMITMENT LOCK (IRREVERSIBLE)">
           <View style={styles.soundRow}>
@@ -422,6 +436,9 @@ function Section({ label, children }: { label: string; children: React.ReactNode
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.surface },
+  editGroup: { gap: SPACING.xl },
+  frozen: { opacity: 0.4 },
+  lockedBanner: { flexDirection: "row", alignItems: "center", gap: SPACING.sm, backgroundColor: "#2a0f0f", borderWidth: 1, borderColor: COLORS.error, borderRadius: RADIUS.sm, paddingHorizontal: SPACING.md, paddingVertical: SPACING.md },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: SPACING.lg, paddingBottom: SPACING.md, borderBottomWidth: 1, borderBottomColor: COLORS.border },
   body: { padding: SPACING.lg, gap: SPACING.xl, paddingBottom: SPACING.xl },
   timeRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: SPACING.md },
