@@ -29,6 +29,7 @@ export default function Ring() {
     alarms,
     snoozeAlarm,
     toggleAlarm,
+    releaseLock,
     distanceTo,
     isDismissSatisfied,
     startLocationWatch,
@@ -109,8 +110,12 @@ export default function Ring() {
     if (!canDismiss) return;
     stop();
     await nativeAlarm.complete(alarm.id);
-    if (!preview && alarm.repeatDays.length === 0 && alarm.enabled) {
-      await toggleAlarm(alarm.id, false);
+    if (!preview) {
+      // Fulfilled the commitment — release the lock so the alarm can be edited again.
+      if (alarm.locked) releaseLock(alarm.id);
+      if (alarm.repeatDays.length === 0 && alarm.enabled) {
+        await toggleAlarm(alarm.id, false);
+      }
     }
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
     toast(preview ? "PREVIEW ENDED" : "ALARM DISMISSED", "success");

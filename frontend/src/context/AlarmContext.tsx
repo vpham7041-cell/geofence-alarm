@@ -74,6 +74,7 @@ interface AlarmContextValue {
   ) => Promise<Alarm>;
   updateAlarm: (id: string, patch: Partial<Alarm>) => Promise<void>;
   deleteAlarm: (id: string) => Promise<void>;
+  releaseLock: (id: string) => void;
   toggleAlarm: (id: string, enabled: boolean) => Promise<void>;
   snoozeAlarm: (id: string, minutes?: number) => Promise<void>;
   addZone: (z: Omit<Zone, "id" | "createdAt">) => void;
@@ -135,6 +136,7 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const persistAlarms = useCallback((next: Alarm[]) => {
+    alarmsRef.current = next;
     setAlarms(next);
     storage.setItem(K_ALARMS, next);
   }, []);
@@ -305,6 +307,8 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
         safePatch.enabled = true;
         const nextLead = Math.max(cur.lockLeadMinutes ?? 0, patch.lockLeadMinutes ?? 0);
         safePatch.lockLeadMinutes = nextLead;
+        // Lock timer can only be pushed further out, never shortened.
+        safePatch.lockUntil = Math.max(cur.lockUntil ?? 0, patch.lockUntil ?? 0);
       }
       const merged: Alarm = { ...cur, ...safePatch };
       await cancelAlarmSchedule(cur);
@@ -347,8 +351,27 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
     [addLog, persistAlarms],
   );
 
-  const snoozeAlarm: AlarmContextValue["snoozeAlarm"] = useCallback(
-    async (id, minutes = 9) => {
+  // Release the commitment lock (called when the timer expires or the alarm is
+  // dismissed). Bypasses the updateAlarm lock guard on purpose.
+  const releaseLock = useCallback(
+    (id: string) => {
+      let changed = false;
+      const next = alarmsRef.current.map((a) => {
+        if (a.id === id && a.locked) {
+          changed = true;
+          return { ...a, locked: false, lockUntil: undefined };
+        }
+        return a;
+      });
+      if (changed) {
+        persistAlarms(next);
+        addLog("DISARMED", "COMMITMENT LOCK RELEASED — ALARM UNLOCKED");
+      }
+    },
+    [addLog, persistAlarms],
+  );
+
+  const snoozeAlarm: AlarmContextValue["snoozeAlarm"] = useCallback(    async (id, minutes = 9) => {
       const a = alarmsRef.current.find((x) => x.id === id);
       if (!a) return;
       const sid = await scheduleSnooze(a, minutes);
@@ -445,6 +468,30 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
     storage.setItem(K_PERSIST, on);
   }, []);
 
+  // Auto-release expired commitment locks. Runs every second but only writes
+  // when a lock actually crosses its deadline.
+  useEffect(() => {
+    if (loading) return;
+    const tick = () => {
+      const now = Date.now();
+      let changed = false;
+      const next = alarmsRef.current.map((a) => {
+        if (a.locked && a.lockUntil && now >= a.lockUntil) {
+          changed = true;
+          return { ...a, locked: false, lockUntil: undefined };
+        }
+        return a;
+      });
+      if (changed) {
+        persistAlarms(next);
+        addLog("DISARMED", "COMMITMENT LOCK TIMER EXPIRED — ALARM UNLOCKED");
+      }
+    };
+    tick();
+    const iv = setInterval(tick, 1000);
+    return () => clearInterval(iv);
+  }, [loading, persistAlarms, addLog]);
+
   // Always-on operational notification — shown even when NO alarm is enabled,
   // so the app keeps a persistent footprint and alarms trigger reliably.
   useEffect(() => {
@@ -466,6 +513,7 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       addAlarm,
       updateAlarm,
       deleteAlarm,
+      releaseLock,
       toggleAlarm,
       snoozeAlarm,
       addZone,
@@ -494,6 +542,7 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       addAlarm,
       updateAlarm,
       deleteAlarm,
+      releaseLock,
       toggleAlarm,
       snoozeAlarm,
       addZone,

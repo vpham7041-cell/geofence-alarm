@@ -10,6 +10,7 @@ import { COLORS, FONT, FONT_SIZE, RADIUS, SPACING } from "@/src/theme/tokens";
 import { useAlarms } from "@/src/context/AlarmContext";
 import { useToast } from "@/src/context/ToastContext";
 import GeofenceMap from "@/src/components/GeofenceMap";
+import LockCountdown from "@/src/components/LockCountdown";
 import { Display, Mono, TacticalButton } from "@/src/components/ui";
 import { formatCoord } from "@/src/utils/geo";
 import { pickCustomSound } from "@/src/utils/customSound";
@@ -43,11 +44,16 @@ export default function AlarmEditor() {
   const [radius, setRadius] = useState(editing?.radius ?? 150);
   const [condition, setCondition] = useState<GeofenceCondition>(editing?.condition ?? "arrival");
   const wasLocked = !!editing?.locked;
-  const minLead = editing?.lockLeadMinutes ?? 0;
+  // Remaining lock time (for extend). Rounded up to whole hours, 1H floor.
+  const remainingMs = wasLocked ? Math.max(0, (editing?.lockUntil ?? 0) - Date.now()) : 0;
+  const remainingHoursMin = Math.min(720, Math.max(60, Math.ceil(remainingMs / 3600000) * 60));
   const [locked, setLocked] = useState(wasLocked);
-  const [lockLead, setLockLead] = useState(editing?.lockLeadMinutes ?? 120);
-  const lockMin = Math.max(60, minLead); // 1H floor, and never below an existing lock
-  const lockHours = Math.round(lockLead / 60);
+  const [lockLead, setLockLead] = useState(
+    wasLocked ? remainingHoursMin : editing?.lockLeadMinutes ?? 120,
+  );
+  const lockMin = wasLocked ? remainingHoursMin : 60; // never allow shortening an active lock
+  const sliderLead = Math.max(lockLead, lockMin);
+  const lockHours = Math.round(sliderLead / 60);
 
   const bump = (fn: () => void) => {
     Haptics.selectionAsync().catch(() => {});
@@ -91,8 +97,10 @@ export default function AlarmEditor() {
 
   const save = async () => {
     if (editing && wasLocked) {
-      // Immutable: only allow increasing the lock lead time.
-      await updateAlarm(editing.id, { lockLeadMinutes: Math.max(minLead, lockLead) });
+      // Immutable: only allow extending the lock timer, never shortening it.
+      const chosen = Math.max(lockLead, lockMin);
+      const newUntil = Math.max(editing.lockUntil ?? 0, Date.now() + chosen * 60000);
+      await updateAlarm(editing.id, { lockLeadMinutes: chosen, lockUntil: newUntil });
       toast("LOCK EXTENDED — ALARM STILL LOCKED", "warning");
       router.back();
       return;
@@ -112,6 +120,7 @@ export default function AlarmEditor() {
       condition: dismissMode === "geofence" ? condition : undefined,
       locked,
       lockLeadMinutes: locked ? lockLead : 0,
+      lockUntil: locked ? Date.now() + lockLead * 60000 : undefined,
     };
     if (editing) {
       await updateAlarm(editing.id, payload);
@@ -162,7 +171,7 @@ export default function AlarmEditor() {
           <View style={styles.lockedBanner} testID="locked-banner">
             <MaterialCommunityIcons name="lock" size={18} color={COLORS.error} />
             <Mono size={FONT_SIZE.sm} color={COLORS.error} style={{ flex: 1 }}>
-              THIS ALARM IS LOCKED. TIME, DAYS, SOUND & GEOFENCE ARE FROZEN — YOU MAY ONLY EXTEND THE LOCK.
+              THIS ALARM IS LOCKED. FIELDS ARE FROZEN UNTIL THE LOCK TIMER RUNS OUT OR THE ALARM IS DISMISSED. YOU MAY ONLY EXTEND THE LOCK.
             </Mono>
           </View>
         )}
@@ -334,7 +343,7 @@ export default function AlarmEditor() {
         )}
       </View>
 
-        <Section label="COMMITMENT LOCK (IRREVERSIBLE)">
+        <Section label="COMMITMENT LOCK">
           <View style={styles.soundRow}>
             <View style={styles.rowGap}>
               <MaterialCommunityIcons name={locked ? "lock" : "lock-open-variant"} size={18} color={locked ? COLORS.error : COLORS.brand} />
@@ -349,19 +358,30 @@ export default function AlarmEditor() {
               thumbColor={locked ? COLORS.error : COLORS.onSurfaceSecondary}
             />
           </View>
+
+          {wasLocked && !!editing?.lockUntil && (
+            <View style={styles.countdownBox} testID="lock-countdown">
+              <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>UNLOCKS IN</Mono>
+              <LockCountdown until={editing.lockUntil} size={FONT_SIZE["3xl"]} color={COLORS.error} />
+              <Mono size={10} color={COLORS.onSurfaceSecondary}>
+                // OR AS SOON AS THIS ALARM RINGS AND IS DISMISSED
+              </Mono>
+            </View>
+          )}
+
           {locked && (
             <View style={{ gap: SPACING.sm }}>
-              <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>LOCK STARTS BEFORE ALARM</Mono>
+              <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>{wasLocked ? "EXTEND LOCK DURATION" : "LOCK DURATION"}</Mono>
               <View style={styles.radiusRow}>
                 <Display testID="lock-lead" size={FONT_SIZE["3xl"]} weight="bold" color={COLORS.error}>{lockHours}</Display>
-                <Mono size={FONT_SIZE.lg} color={COLORS.onSurfaceSecondary} style={{ marginBottom: 6 }}>{lockHours === 1 ? "HOUR" : "HOURS"} EARLY</Mono>
+                <Mono size={FONT_SIZE.lg} color={COLORS.onSurfaceSecondary} style={{ marginBottom: 6 }}>{lockHours === 1 ? "HOUR" : "HOURS"} LOCKED</Mono>
               </View>
               <Slider
                 testID="lock-lead-slider"
                 minimumValue={lockMin}
                 maximumValue={720}
                 step={60}
-                value={lockLead}
+                value={sliderLead}
                 onValueChange={(v) => { setLockLead(v); Haptics.selectionAsync().catch(() => {}); }}
                 minimumTrackTintColor={COLORS.error}
                 maximumTrackTintColor={COLORS.surfaceTertiary}
@@ -375,8 +395,8 @@ export default function AlarmEditor() {
           )}
           <Mono size={10} color={COLORS.error}>
             {wasLocked
-              ? "This alarm is locked: it can't be disabled, deleted, edited, or shortened — you may only EXTEND the lock."
-              : "Once saved with lock ON you cannot unlock, shorten, disable, edit, or delete it — only extend (up to 12H)."}
+              ? "This alarm is locked: it can't be disabled, deleted, edited, or shortened. It unlocks when the timer above runs out OR when the alarm rings and is dismissed. You may only EXTEND the lock."
+              : "Once saved with lock ON you cannot unlock, shorten, disable, edit, or delete it. It stays locked until the timer runs out OR the alarm rings and is dismissed — whichever comes first."}
           </Mono>
         </Section>
 
@@ -439,6 +459,7 @@ const styles = StyleSheet.create({
   editGroup: { gap: SPACING.xl },
   frozen: { opacity: 0.4 },
   lockedBanner: { flexDirection: "row", alignItems: "center", gap: SPACING.sm, backgroundColor: "#2a0f0f", borderWidth: 1, borderColor: COLORS.error, borderRadius: RADIUS.sm, paddingHorizontal: SPACING.md, paddingVertical: SPACING.md },
+  countdownBox: { alignItems: "center", gap: 2, backgroundColor: "#1a0d0d", borderWidth: 1, borderColor: COLORS.error, borderRadius: RADIUS.sm, paddingVertical: SPACING.md, paddingHorizontal: SPACING.md },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: SPACING.lg, paddingBottom: SPACING.md, borderBottomWidth: 1, borderBottomColor: COLORS.border },
   body: { padding: SPACING.lg, gap: SPACING.xl, paddingBottom: SPACING.xl },
   timeRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: SPACING.md },

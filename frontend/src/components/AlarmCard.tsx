@@ -4,6 +4,7 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { COLORS, FONT_SIZE, RADIUS, SPACING } from "@/src/theme/tokens";
 import { Alarm } from "@/src/types";
 import { Display, Mono } from "@/src/components/ui";
+import LockCountdown from "@/src/components/LockCountdown";
 
 const DAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
 const pad = (n: number) => `${n}`.padStart(2, "0");
@@ -110,7 +111,11 @@ export default function AlarmCard({ alarm, onToggle, onPress, onPreview }: Props
         {alarm.locked && (
           <View style={[styles.dismissBadge, { borderColor: COLORS.error }]}>
             <MaterialCommunityIcons name="lock" size={13} color={COLORS.error} />
-            <Mono size={10} color={COLORS.error} weight="bold">LOCKED</Mono>
+            {alarm.lockUntil ? (
+              <LockCountdown until={alarm.lockUntil} size={10} color={COLORS.error} />
+            ) : (
+              <Mono size={10} color={COLORS.error} weight="bold">LOCKED</Mono>
+            )}
           </View>
         )}
       </View>

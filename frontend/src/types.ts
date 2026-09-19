@@ -20,9 +20,11 @@ export interface Alarm {
   longitude?: number;
   radius?: number; // meters
   condition?: GeofenceCondition; // arrive at / leave the zone to dismiss
-  // Anti-cheat commitment lock (irreversible once saved)
+  // Anti-cheat commitment lock. Stays engaged until the lock timer runs out
+  // OR the alarm rings and is dismissed — whichever comes first.
   locked?: boolean;
-  lockLeadMinutes?: number; // how long before alarm time the lock engages (0..720)
+  lockLeadMinutes?: number; // chosen lock duration in minutes (60..720)
+  lockUntil?: number; // absolute epoch ms when the lock auto-releases
   createdAt: number;
 }
 
