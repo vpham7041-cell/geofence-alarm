@@ -35,8 +35,16 @@ export const ringtone = {
   async forceMaxVolume() {
     if (!VolumeManager) return;
     try {
+      // Pin the alarm stream (native alarm engine plays here).
       await VolumeManager.setVolume(1.0, {
         type: "alarm",
+        showUI: false,
+        playSound: false,
+      });
+      // The in-app custom-sound player (expo-audio) plays on the MUSIC stream,
+      // so raise that too or the picked file is inaudible even while vibrating.
+      await VolumeManager.setVolume(1.0, {
+        type: "music",
         showUI: false,
         playSound: false,
       });
@@ -57,10 +65,21 @@ export const ringtone = {
     }
   },
 
-  play(uri: string) {
+  async play(uri: string) {
     if (!AudioModule?.createAudioPlayer) return;
     try {
       this.stop();
+      // CRITICAL: without this the OS mutes playback when the phone is on
+      // silent/vibrate, so the alarm would only buzz. This forces the sound to
+      // play regardless of the ringer switch and keeps it going in background.
+      if (AudioModule.setAudioModeAsync) {
+        await AudioModule.setAudioModeAsync({
+          playsInSilentMode: true,
+          shouldPlayInBackground: true,
+          interruptionMode: "doNotMix",
+          shouldRouteThroughEarpiece: false,
+        });
+      }
       const p = AudioModule.createAudioPlayer({ uri });
       p.loop = true;
       p.volume = 1;

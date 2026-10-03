@@ -22,6 +22,11 @@ Dark tactical/HUD Expo alarm app. Alarms fire at a scheduled time; a geofence co
 - @rnmapbox/maps (tactical map)
 
 ## Recent changes
-- Editor now fully freezes all fields for locked alarms (pointerEvents none + dim + red locked banner). Only EXTEND LOCK slider/button active.
+- Custom sound "just vibrates" fix: ringtone.play() now calls setAudioModeAsync({ playsInSilentMode:true, shouldPlayInBackground:true }) so expo-audio plays even when the phone ringer is on silent/vibrate; forceMaxVolume() now also raises the MUSIC stream (expo-audio output), not just the alarm stream. Document picker now accepts ["audio/*","video/mp4"].
+- Editor now fully freezes all fields for locked alarms; lock shows live HH:MM:SS countdown and auto-releases on timer expiry or alarm dismissal.
 - Local Android prebuild verified; alarm permissions injected via local config plugin.
 - Backend /health endpoint added.
+
+## Sound paths
+- Preview (Expo Go / web / test ring): expo-audio plays customSoundUri in-app (ring.tsx). Needs media volume up; silent-mode now bypassed.
+- Native build: react-native-alarm-scheduler plays android.soundUri (set in nativeAlarm.ts). Requires a fresh deployed build.

@@ -15,7 +15,8 @@ export interface PickedSound {
 export async function pickCustomSound(): Promise<PickedSound | null> {
   try {
     const res = await DocumentPicker.getDocumentAsync({
-      type: "audio/*",
+      // Allow any audio file plus mp4 (the audio track is extracted on playback).
+      type: ["audio/*", "video/mp4"],
       copyToCacheDirectory: true,
       multiple: false,
     });
