@@ -1,11 +1,20 @@
 export type DismissMode = "standard" | "geofence";
 export type GeofenceCondition = "arrival" | "departure";
+export type AlarmKind = "scheduled" | "containment";
 
 export interface Alarm {
   id: string;
   label: string;
+  // For "scheduled" alarms this is the trigger time.
+  // For "containment" alarms this is the window START time.
   hour: number; // 0-23
   minute: number; // 0-59
+  // Containment window END time (only used when kind === "containment").
+  endHour?: number;
+  endMinute?: number;
+  // "scheduled" = classic time alarm. "containment" = stay-in-zone alarm that
+  // rings whenever you leave the geofence during the [start,end] window.
+  kind?: AlarmKind;
   repeatDays: number[]; // 0=Sun .. 6=Sat, empty = one-time
   soundEnabled: boolean;
   // Custom alarm sound picked from device storage (persisted file:// / content:// URI)

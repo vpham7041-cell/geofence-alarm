@@ -5,6 +5,7 @@ import { COLORS, FONT_SIZE, RADIUS, SPACING } from "@/src/theme/tokens";
 import { Alarm } from "@/src/types";
 import { Display, Mono } from "@/src/components/ui";
 import LockCountdown from "@/src/components/LockCountdown";
+import { isContainment, windowLabel } from "@/src/utils/containment";
 
 const DAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
 const pad = (n: number) => `${n}`.padStart(2, "0");
@@ -27,12 +28,17 @@ export default function AlarmCard({ alarm, onToggle, onPress, onPreview }: Props
           ? "WEEKDAYS"
           : "CUSTOM";
 
+  const contain = isContainment(alarm);
   const geo = alarm.dismissMode === "geofence";
-  const dismissLabel = geo
-    ? alarm.condition === "departure"
-      ? "LEAVE ZONE TO DISMISS"
-      : "ARRIVE TO DISMISS"
-    : "TAP TO DISMISS";
+  const dismissLabel = contain
+    ? "STAY IN ZONE"
+    : geo
+      ? alarm.condition === "departure"
+        ? "LEAVE ZONE TO DISMISS"
+        : "ARRIVE TO DISMISS"
+      : "TAP TO DISMISS";
+  const badgeAccent = contain || geo ? COLORS.warning : COLORS.onSurfaceSecondary;
+  const badgeIcon = contain ? "map-marker-radius" : geo ? "lock-alert" : "gesture-tap";
 
   return (
     <Pressable
@@ -47,11 +53,11 @@ export default function AlarmCard({ alarm, onToggle, onPress, onPreview }: Props
       <View style={styles.top}>
         <View style={{ flex: 1 }}>
           <Display
-            size={FONT_SIZE["4xl"]}
+            size={contain ? FONT_SIZE["2xl"] : FONT_SIZE["4xl"]}
             weight="bold"
             color={alarm.enabled ? COLORS.brand : COLORS.onSurfaceSecondary}
           >
-            {pad(alarm.hour)}:{pad(alarm.minute)}
+            {contain ? windowLabel(alarm) : `${pad(alarm.hour)}:${pad(alarm.minute)}`}
           </Display>
           <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>
             {(alarm.label ? alarm.label.toUpperCase() : "ALARM") + " · " + repeatLabel}
@@ -98,13 +104,13 @@ export default function AlarmCard({ alarm, onToggle, onPress, onPreview }: Props
           })}
         </View>
 
-        <View style={[styles.dismissBadge, geo && { borderColor: COLORS.warning }]}>
+        <View style={[styles.dismissBadge, (contain || geo) && { borderColor: COLORS.warning }]}>
           <MaterialCommunityIcons
-            name={geo ? "lock-alert" : "gesture-tap"}
+            name={badgeIcon}
             size={13}
-            color={geo ? COLORS.warning : COLORS.onSurfaceSecondary}
+            color={badgeAccent}
           />
-          <Mono size={10} color={geo ? COLORS.warning : COLORS.onSurfaceSecondary} weight={geo ? "bold" : "reg"}>
+          <Mono size={10} color={badgeAccent} weight={contain || geo ? "bold" : "reg"}>
             {dismissLabel}
           </Mono>
         </View>

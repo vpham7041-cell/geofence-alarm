@@ -14,7 +14,8 @@ import LockCountdown from "@/src/components/LockCountdown";
 import { Display, Mono, TacticalButton } from "@/src/components/ui";
 import { formatCoord } from "@/src/utils/geo";
 import { pickCustomSound } from "@/src/utils/customSound";
-import { DismissMode, GeofenceCondition } from "@/src/types";
+import { nextWindowEnd } from "@/src/utils/containment";
+import { AlarmKind, DismissMode, GeofenceCondition } from "@/src/types";
 
 const DAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
 const pad = (n: number) => `${n}`.padStart(2, "0");
@@ -31,6 +32,9 @@ export default function AlarmEditor() {
 
   const [hour, setHour] = useState(editing?.hour ?? now.getHours());
   const [minute, setMinute] = useState(editing?.minute ?? 0);
+  const [kind, setKind] = useState<AlarmKind>(editing?.kind ?? "scheduled");
+  const [endHour, setEndHour] = useState(editing?.endHour ?? ((editing?.hour ?? now.getHours()) + 1) % 24);
+  const [endMinute, setEndMinute] = useState(editing?.endMinute ?? 0);
   const [days, setDays] = useState<number[]>(editing?.repeatDays ?? []);
   const [label, setLabel] = useState(editing?.label ?? "");
   const [soundEnabled, setSoundEnabled] = useState(editing?.soundEnabled ?? true);
@@ -54,6 +58,8 @@ export default function AlarmEditor() {
   const lockMin = wasLocked ? remainingHoursMin : 60; // never allow shortening an active lock
   const sliderLead = Math.max(lockLead, lockMin);
   const lockHours = Math.round(sliderLead / 60);
+  const isContain = kind === "containment";
+  const showGeo = isContain || dismissMode === "geofence";
 
   const bump = (fn: () => void) => {
     Haptics.selectionAsync().catch(() => {});
@@ -97,6 +103,11 @@ export default function AlarmEditor() {
 
   const save = async () => {
     if (editing && wasLocked) {
+      if (editing.kind === "containment") {
+        toast("LOCKED UNTIL THE WINDOW ENDS", "warning");
+        router.back();
+        return;
+      }
       // Immutable: only allow extending the lock timer, never shortening it.
       const chosen = Math.max(lockLead, lockMin);
       const newUntil = Math.max(editing.lockUntil ?? 0, Date.now() + chosen * 60000);
@@ -105,29 +116,48 @@ export default function AlarmEditor() {
       router.back();
       return;
     }
+    if (isContain) {
+      const sMin = hour * 60 + minute;
+      const eMin = endHour * 60 + endMinute;
+      if (eMin <= sMin) {
+        toast("WINDOW END MUST BE AFTER START", "error");
+        return;
+      }
+    }
+    const containPatch = {
+      kind,
+      endHour: isContain ? endHour : undefined,
+      endMinute: isContain ? endMinute : undefined,
+    };
+    const lockUntil = locked
+      ? isContain
+        ? nextWindowEnd({ hour, minute, endHour, endMinute, repeatDays: days, kind: "containment", id: "", label, dismissMode, createdAt: 0, soundEnabled, enabled: true, notifIds: [] })
+        : Date.now() + lockLead * 60000
+      : undefined;
     const payload = {
       label: label.trim(),
       hour,
       minute,
+      ...containPatch,
       repeatDays: days,
       soundEnabled,
       customSoundUri,
       customSoundName,
-      dismissMode,
-      latitude: dismissMode === "geofence" ? coord.latitude : undefined,
-      longitude: dismissMode === "geofence" ? coord.longitude : undefined,
-      radius: dismissMode === "geofence" ? Math.round(radius) : undefined,
-      condition: dismissMode === "geofence" ? condition : undefined,
+      dismissMode: isContain ? "standard" : dismissMode,
+      latitude: showGeo ? coord.latitude : undefined,
+      longitude: showGeo ? coord.longitude : undefined,
+      radius: showGeo ? Math.round(radius) : undefined,
+      condition: !isContain && dismissMode === "geofence" ? condition : undefined,
       locked,
-      lockLeadMinutes: locked ? lockLead : 0,
-      lockUntil: locked ? Date.now() + lockLead * 60000 : undefined,
+      lockLeadMinutes: locked && !isContain ? lockLead : 0,
+      lockUntil,
     };
     if (editing) {
       await updateAlarm(editing.id, payload);
       toast("ALARM UPDATED", "success");
     } else {
       await addAlarm(payload);
-      toast("ALARM SET", "success");
+      toast(isContain ? "STAY-IN-ZONE ALARM SET" : "ALARM SET", "success");
     }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     router.back();
@@ -180,12 +210,44 @@ export default function AlarmEditor() {
         pointerEvents={wasLocked ? "none" : "auto"}
         style={[styles.editGroup, wasLocked && styles.frozen]}
       >
-        {/* time */}
-        <View style={styles.timeRow} testID="time-picker">
-          <TimeCol value={hour} onUp={() => bump(() => setHour((v) => (v + 1) % 24))} onDown={() => bump(() => setHour((v) => (v + 23) % 24))} upTest="hour-up" downTest="hour-down" valueTest="hour-value" />
-          <Display size={64} weight="bold" color={COLORS.onSurfaceSecondary}>:</Display>
-          <TimeCol value={minute} onUp={() => bump(() => setMinute((v) => (v + 1) % 60))} onDown={() => bump(() => setMinute((v) => (v + 59) % 60))} upTest="min-up" downTest="min-down" valueTest="min-value" />
-        </View>
+        {/* alarm kind */}
+        <Section label="ALARM TYPE">
+          <View style={styles.segment}>
+            <SegBtn testID="kind-scheduled" active={!isContain} icon="clock-outline" label="SCHEDULED" onPress={() => setKind("scheduled")} />
+            <SegBtn testID="kind-containment" active={isContain} icon="map-marker-radius" label="STAY-IN-ZONE" onPress={() => setKind("containment")} />
+          </View>
+          <Mono size={10} color={COLORS.onSurfaceSecondary}>
+            {isContain
+              ? "// RINGS IF YOU LEAVE THE ZONE DURING THE WINDOW · STOPS WHEN YOU RETURN"
+              : "// CLASSIC ALARM THAT RINGS AT A SET TIME"}
+          </Mono>
+        </Section>
+
+        {/* time / window */}
+        {isContain ? (
+          <View style={{ gap: SPACING.lg }}>
+            <Section label="WINDOW START">
+              <View style={styles.timeRow} testID="time-picker">
+                <TimeCol value={hour} onUp={() => bump(() => setHour((v) => (v + 1) % 24))} onDown={() => bump(() => setHour((v) => (v + 23) % 24))} upTest="hour-up" downTest="hour-down" valueTest="hour-value" />
+                <Display size={64} weight="bold" color={COLORS.onSurfaceSecondary}>:</Display>
+                <TimeCol value={minute} onUp={() => bump(() => setMinute((v) => (v + 1) % 60))} onDown={() => bump(() => setMinute((v) => (v + 59) % 60))} upTest="min-up" downTest="min-down" valueTest="min-value" />
+              </View>
+            </Section>
+            <Section label="WINDOW END">
+              <View style={styles.timeRow} testID="end-time-picker">
+                <TimeCol value={endHour} onUp={() => bump(() => setEndHour((v) => (v + 1) % 24))} onDown={() => bump(() => setEndHour((v) => (v + 23) % 24))} upTest="end-hour-up" downTest="end-hour-down" valueTest="end-hour-value" />
+                <Display size={64} weight="bold" color={COLORS.onSurfaceSecondary}>:</Display>
+                <TimeCol value={endMinute} onUp={() => bump(() => setEndMinute((v) => (v + 1) % 60))} onDown={() => bump(() => setEndMinute((v) => (v + 59) % 60))} upTest="end-min-up" downTest="end-min-down" valueTest="end-min-value" />
+              </View>
+            </Section>
+          </View>
+        ) : (
+          <View style={styles.timeRow} testID="time-picker">
+            <TimeCol value={hour} onUp={() => bump(() => setHour((v) => (v + 1) % 24))} onDown={() => bump(() => setHour((v) => (v + 23) % 24))} upTest="hour-up" downTest="hour-down" valueTest="hour-value" />
+            <Display size={64} weight="bold" color={COLORS.onSurfaceSecondary}>:</Display>
+            <TimeCol value={minute} onUp={() => bump(() => setMinute((v) => (v + 1) % 60))} onDown={() => bump(() => setMinute((v) => (v + 59) % 60))} upTest="min-up" downTest="min-down" valueTest="min-value" />
+          </View>
+        )}
 
         {/* presets */}
         <View style={styles.presetRow}>
@@ -259,22 +321,29 @@ export default function AlarmEditor() {
           </Section>
         )}
 
-        {/* dismiss method */}
-        <Section label="DISMISS METHOD">
-          <View style={styles.segment}>
-            <SegBtn testID="dismiss-standard" active={dismissMode === "standard"} icon="gesture-tap" label="TAP TO DISMISS" onPress={() => setDismissMode("standard")} />
-            <SegBtn testID="dismiss-geofence" active={dismissMode === "geofence"} icon="lock-alert" label="GEOFENCE LOCK" onPress={enableGeofence} />
-          </View>
-          <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary} style={{ marginTop: SPACING.sm }}>
-            {dismissMode === "standard"
-              ? "// ALARM CAN BE DISMISSED WITH A TAP"
-              : "// ALARM STAYS LOCKED UNTIL YOU PHYSICALLY REACH / LEAVE THE ZONE"}
-          </Mono>
-        </Section>
+        {/* dismiss method (scheduled alarms only) */}
+        {!isContain && (
+          <Section label="DISMISS METHOD">
+            <View style={styles.segment}>
+              <SegBtn testID="dismiss-standard" active={dismissMode === "standard"} icon="gesture-tap" label="TAP TO DISMISS" onPress={() => setDismissMode("standard")} />
+              <SegBtn testID="dismiss-geofence" active={dismissMode === "geofence"} icon="lock-alert" label="GEOFENCE LOCK" onPress={enableGeofence} />
+            </View>
+            <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary} style={{ marginTop: SPACING.sm }}>
+              {dismissMode === "standard"
+                ? "// ALARM CAN BE DISMISSED WITH A TAP"
+                : "// ALARM STAYS LOCKED UNTIL YOU PHYSICALLY REACH / LEAVE THE ZONE"}
+            </Mono>
+          </Section>
+        )}
 
         {/* geofence config */}
-        {dismissMode === "geofence" && (
+        {showGeo && (
           <View style={{ gap: SPACING.lg }}>
+            {isContain && (
+              <Mono size={FONT_SIZE.sm} color={COLORS.warning}>
+                {"// YOU MUST STAY INSIDE THIS ZONE DURING THE WINDOW"}
+              </Mono>
+            )}
             <GeofenceMap
               latitude={coord.latitude}
               longitude={coord.longitude}
@@ -285,7 +354,7 @@ export default function AlarmEditor() {
               style={styles.map}
             />
 
-            <Section label="DISMISS ZONE">
+            <Section label={isContain ? "CONTAINMENT ZONE" : "DISMISS ZONE"}>
               <Mono size={FONT_SIZE.sm} color={COLORS.brand} style={{ marginBottom: SPACING.sm }}>
                 {formatCoord(coord)}
               </Mono>
@@ -333,11 +402,17 @@ export default function AlarmEditor() {
               />
             </Section>
 
-            <Section label="DISMISS CONDITION">
-              <View style={styles.segment}>
-                <SegBtn testID="cond-arrival" active={condition === "arrival"} icon="location-enter" label="ARRIVE AT ZONE" onPress={() => setCondition("arrival")} />
-                <SegBtn testID="cond-departure" active={condition === "departure"} icon="location-exit" label="LEAVE ZONE" onPress={() => setCondition("departure")} />
-              </View>
+            <Section label="DISMISS CONDITION" >
+              {!isContain ? (
+                <View style={styles.segment}>
+                  <SegBtn testID="cond-arrival" active={condition === "arrival"} icon="location-enter" label="ARRIVE AT ZONE" onPress={() => setCondition("arrival")} />
+                  <SegBtn testID="cond-departure" active={condition === "departure"} icon="location-exit" label="LEAVE ZONE" onPress={() => setCondition("departure")} />
+                </View>
+              ) : (
+                <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>
+                  {"// RINGS WHENEVER YOU LEAVE · SILENCES WHEN YOU RETURN"}
+                </Mono>
+              )}
             </Section>
           </View>
         )}
@@ -364,12 +439,12 @@ export default function AlarmEditor() {
               <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>UNLOCKS IN</Mono>
               <LockCountdown until={editing.lockUntil} size={FONT_SIZE["3xl"]} color={COLORS.error} />
               <Mono size={10} color={COLORS.onSurfaceSecondary}>
-                // OR AS SOON AS THIS ALARM RINGS AND IS DISMISSED
+                {editing?.kind === "containment" ? "// WHEN THE STAY-IN-ZONE WINDOW ENDS" : "// OR AS SOON AS THIS ALARM RINGS AND IS DISMISSED"}
               </Mono>
             </View>
           )}
 
-          {locked && (
+          {locked && !isContain && (
             <View style={{ gap: SPACING.sm }}>
               <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>{wasLocked ? "EXTEND LOCK DURATION" : "LOCK DURATION"}</Mono>
               <View style={styles.radiusRow}>
@@ -393,10 +468,17 @@ export default function AlarmEditor() {
               </View>
             </View>
           )}
+          {locked && isContain && !wasLocked && (
+            <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>
+              {"// LOCKS NOW AND STAYS LOCKED UNTIL THE WINDOW ENDS"}
+            </Mono>
+          )}
           <Mono size={10} color={COLORS.error}>
-            {wasLocked
-              ? "This alarm is locked: it can't be disabled, deleted, edited, or shortened. It unlocks when the timer above runs out OR when the alarm rings and is dismissed. You may only EXTEND the lock."
-              : "Once saved with lock ON you cannot unlock, shorten, disable, edit, or delete it. It stays locked until the timer runs out OR the alarm rings and is dismissed — whichever comes first."}
+            {isContain
+              ? "Locked stay-in-zone alarms can't be disabled, deleted, or edited. The lock releases automatically when the window ends."
+              : wasLocked
+                ? "This alarm is locked: it can't be disabled, deleted, edited, or shortened. It unlocks when the timer above runs out OR when the alarm rings and is dismissed. You may only EXTEND the lock."
+                : "Once saved with lock ON you cannot unlock, shorten, disable, edit, or delete it. It stays locked until the timer runs out OR the alarm rings and is dismissed — whichever comes first."}
           </Mono>
         </Section>
 
@@ -407,7 +489,7 @@ export default function AlarmEditor() {
 
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
         <View style={[styles.footer, { paddingBottom: insets.bottom + SPACING.md }]}>
-          <TacticalButton testID="editor-save" label={wasLocked ? "EXTEND LOCK" : editing ? "UPDATE ALARM" : "SET ALARM"} onPress={save} />
+          <TacticalButton testID="editor-save" label={wasLocked ? (editing?.kind === "containment" ? "LOCKED" : "EXTEND LOCK") : editing ? "UPDATE ALARM" : "SET ALARM"} onPress={save} />
         </View>
       </KeyboardStickyView>
     </View>

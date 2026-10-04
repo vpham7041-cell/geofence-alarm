@@ -15,6 +15,7 @@ import { router } from "expo-router";
 import { storage } from "@/src/utils/storage";
 import { nativeAlarm } from "@/src/utils/nativeAlarm";
 import { haversine, Coord } from "@/src/utils/geo";
+import { isWindowActive } from "@/src/utils/containment";
 import { Alarm, LogEvent, LogType, Zone } from "@/src/types";
 
 const K_ALARMS = "am.alarms";
@@ -67,6 +68,7 @@ interface AlarmContextValue {
   logs: LogEvent[];
   currentPosition: Coord | null;
   mockPosition: Coord | null;
+  containmentAlertId: string | null;
   permission: Location.PermissionStatus | "undetermined";
   canAskAgain: boolean;
   addAlarm: (
@@ -106,6 +108,7 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   const [logs, setLogs] = useState<LogEvent[]>([]);
   const [currentPosition, setCurrentPosition] = useState<Coord | null>(null);
   const [mockPosition, setMockPositionState] = useState<Coord | null>(null);
+  const [containmentAlertId, setContainmentAlertId] = useState<string | null>(null);
   const [permission, setPermission] = useState<
     Location.PermissionStatus | "undetermined"
   >("undetermined");
@@ -118,6 +121,9 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   zonesRef.current = zones;
   const watcher = useRef<Location.LocationSubscription | null>(null);
   const webWatchId = useRef<number | null>(null);
+  const effectivePositionRef = useRef<Coord | null>(null);
+  const containmentAlertRef = useRef<string | null>(null);
+  const containmentWatchRef = useRef<boolean>(false);
 
   useEffect(() => {
     (async () => {
@@ -254,6 +260,11 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   }, [addLog]);
 
   const effectivePosition = mockPosition ?? currentPosition;
+  effectivePositionRef.current = effectivePosition;
+  const startLocationWatchRef = useRef<typeof startLocationWatch | null>(null);
+  const stopLocationWatchRef = useRef<typeof stopLocationWatch | null>(null);
+  startLocationWatchRef.current = startLocationWatch;
+  stopLocationWatchRef.current = stopLocationWatch;
 
   const distanceTo = useCallback(
     (a: Alarm): number | null => {
@@ -492,6 +503,71 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(iv);
   }, [loading, persistAlarms, addLog]);
 
+  // ---- containment ("stay-in-zone") monitor ----
+  // While a containment window is active, keep location live and ring whenever
+  // the user is OUTSIDE the zone. Silences automatically on re-entry; re-arms on
+  // the next breach. The lock releases on its own at the window end (lockUntil).
+  useEffect(() => {
+    if (loading) return;
+    const inside = (a: Alarm, pos: Coord): boolean => {
+      if (a.latitude === undefined || a.longitude === undefined || a.radius === undefined)
+        return true;
+      return haversine(pos, { latitude: a.latitude, longitude: a.longitude }) <= a.radius;
+    };
+    const clearAlert = () => {
+      if (containmentAlertRef.current) {
+        containmentAlertRef.current = null;
+        setContainmentAlertId(null);
+      }
+    };
+    const tick = () => {
+      const now = new Date();
+      const active = alarmsRef.current.filter(
+        (a) => a.enabled && a.kind === "containment" && isWindowActive(a, now),
+      );
+      if (active.length === 0) {
+        clearAlert();
+        if (containmentWatchRef.current) {
+          containmentWatchRef.current = false;
+          stopLocationWatchRef.current?.();
+        }
+        return;
+      }
+      if (!containmentWatchRef.current) {
+        containmentWatchRef.current = true;
+        startLocationWatchRef.current?.();
+      }
+      const pos = effectivePositionRef.current;
+      if (!pos) return; // wait for a fix before deciding
+      let breaching: Alarm | null = null;
+      for (const a of active) {
+        if (!inside(a, pos)) {
+          breaching = a;
+          break;
+        }
+      }
+      if (breaching && containmentAlertRef.current !== breaching.id) {
+        containmentAlertRef.current = breaching.id;
+        setContainmentAlertId(breaching.id);
+        addLog(
+          "EXIT",
+          `LEFT ZONE :: ${breaching.label ? breaching.label.toUpperCase() : "STAY-IN-ZONE"}`,
+        );
+        router.push({
+          pathname: "/ring",
+          params: { alarmId: breaching.id, containment: "1" },
+        });
+      } else if (!breaching && containmentAlertRef.current) {
+        addLog("ENTRY", "BACK INSIDE ZONE — ALARM SILENCED");
+        clearAlert();
+      }
+    };
+    tick();
+    const iv = setInterval(tick, 2000);
+    return () => clearInterval(iv);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, addLog]);
+
   // Always-on operational notification — shown even when NO alarm is enabled,
   // so the app keeps a persistent footprint and alarms trigger reliably.
   useEffect(() => {
@@ -508,6 +584,7 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       logs,
       currentPosition,
       mockPosition,
+      containmentAlertId,
       permission,
       canAskAgain,
       addAlarm,
@@ -537,6 +614,7 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       logs,
       currentPosition,
       mockPosition,
+      containmentAlertId,
       permission,
       canAskAgain,
       addAlarm,
@@ -616,6 +694,9 @@ function alarmContent(
 }
 
 async function scheduleAlarm(a: Alarm): Promise<string[]> {
+  // Containment (stay-in-zone) alarms are location-driven, not time-driven, so
+  // they are never pre-scheduled as a clock alarm.
+  if (a.kind === "containment") return [];
   if (nativeAlarm.available) {
     const ok = await nativeAlarm.schedule(a);
     return ok ? [a.id] : [];

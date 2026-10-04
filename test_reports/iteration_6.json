@@ -1,0 +1,50 @@
+{
+  "summary": "Frontend-only validation of the new STAY-IN-ZONE (containment) alarm feature on the public Expo web preview (390x844). 6/7 requested flows PASS. The only miss is a minor copy discrepancy on the preview ring badge: the spec asks for 'ZONE BREACH' on the preview but ring.tsx renders 'ALARM PREVIEW' when preview=1 (line 188). The rest of the containment preview panel is fully correct: 'GET BACK INTO THE ZONE', 'STAY INSIDE UNTIL HH:MM', ring-distance panel, END PREVIEW button, and NO snooze button. The GPS monitor auto-navigate loop is marked NOT-VERIFIABLE-IN-PREVIEW because the harness cannot mock expo-location / navigator.geolocation watch positions without an active window + fix in the same session. Validated: (1) ALARM TYPE segment (kind-scheduled / kind-containment) renders; selecting STAY-IN-ZONE shows WINDOW START + WINDOW END pickers (end-hour-up/down, end-min-up/down) + CONTAINMENT ZONE section and HIDES DISMISS METHOD + DISMISS CONDITION. (2) Validation: when WINDOW END == WINDOW START, tapping editor-save shows toast 'WINDOW END MUST BE AFTER START' and keeps the user on the editor (no save). (3) Dashboard card correctly renders window label '01:00-03:00' plus the orange 'STAY IN ZONE' badge. (4) Toggling lock-toggle on a containment alarm reveals the exact copy 'LOCKS NOW AND STAYS LOCKED UNTIL THE WINDOW ENDS' and the 1-12H duration slider (lock-lead-slider) is NOT shown. (5) After saving locked, re-opening the alarm displays the lock-countdown block with 'UNLOCKS IN' + the containment-specific copy 'WHEN THE STAY-IN-ZONE WINDOW ENDS' and the editor-save button label flips to 'LOCKED' (containment-locked branch). (6) Preview containment ring: ring-distance + ring-dismiss (END PREVIEW) present, ring-snooze absent. (7) Regression: scheduled alarm created with hour-up + editor-save appears on the dashboard ('WAKE / 02:00'). No red screen, no page errors, only pre-existing RN-Web deprecation warnings (shadow* -> boxShadow, pointerEvents) that were already noted in iterations 3/4/5.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "Ring (containment preview)",
+        "issue": "Spec requires the containment PREVIEW to show 'ZONE BREACH' in the top badge, but ring.tsx L188 renders 'ALARM PREVIEW' when preview=1 (the ZONE BREACH string only appears for a real breach). All other containment preview copy ('GET BACK INTO THE ZONE', 'STAY INSIDE UNTIL HH:MM') is correct.",
+        "testID": "ring-dismiss",
+        "priority": "LOW"
+      }
+    ],
+    "integration_issues": [
+      {
+        "flow": "GPS containment monitor auto-navigate loop",
+        "issue": "Could NOT be verified in web preview. There is no way to mock navigator.geolocation.watchPosition from the test harness while a window is active, and the ring-simulate button only renders during a real breach (ring.tsx L253 branch: isContain && !preview). Needs a native dev build or an in-app diag that lets us force a mock position with a window active to validate the end-to-end auto-nav + auto-close.",
+        "affected_testIDs": ["use-current", "ring-simulate", "ring-distance"]
+      }
+    ],
+    "design_issues": [
+      {
+        "screen": "global",
+        "issues": [
+          "Pre-existing / non-blocking: RN-Web still emits 'shadow*' and 'props.pointerEvents is deprecated' warnings (same as iteration_3/4/5). No functional impact."
+        ]
+      }
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_6.json"],
+  "action_items": [
+    "ring.tsx L188: decide whether the containment preview should say 'ZONE BREACH' (per spec) or keep the current 'ALARM PREVIEW'. If spec is authoritative, change the ternary to `isContain ? 'ZONE BREACH' : preview ? 'ALARM PREVIEW' : 'ALARM RINGING'` (containment-first), OR add a secondary line that always shows 'ZONE BREACH' on containment regardless of preview flag.",
+    "Optional: expose a dev-only 'force containment breach' affordance so the GPS monitor loop can be smoke-tested in the Expo web preview without a physical build. Today it is only exercisable by running the app natively with a real GPS move or by scripting setMockPosition from inside a containment window (currently only reachable from the ring, which is only pushed by the monitor itself)."
+  ],
+  "critical_code_review_comments": [
+    "alarm-editor.tsx L104-164 save(): clean split between locked-containment short-circuit (toast + back), locked-scheduled extend-only path, containment window validation, and the regular save payload. Nice.",
+    "alarm-editor.tsx L132-136: `nextWindowEnd({... id: '', createdAt: 0, ...})` passes a synthetic Alarm just to compute the window end timestamp — works, but consider refactoring nextWindowEnd to take only the fields it reads (hour, minute, endHour, endMinute, repeatDays) to avoid the fake Alarm shape.",
+    "containment.ts isWindowActive() correctly returns false for e<=s (invalid cross-midnight), matching the editor-side validation. Consistent.",
+    "AlarmContext.tsx containment monitor (L510-569): good design — only starts the location watch when a containment window is active, auto-clears alert on re-entry, resets containmentAlertId. The 2s interval is reasonable. However, startLocationWatchRef.current?.() can be called while the previous await is still pending; the inner guard `if (watcher.current || webWatchId.current !== null) return` prevents double-subscribing, so safe.",
+    "ring.tsx L85-97: armedRef pattern correctly prevents the containment screen from being dismissed on first mount before the alert is seeded. Good.",
+    "ring.tsx L188 badge copy for containment preview: diverges from the spec (returns 'ALARM PREVIEW' instead of 'ZONE BREACH'). This is the only functional miss."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend-only run)", "frontend": "6/7 flows PASS (one minor copy miss on preview badge; GPS loop not-verifiable-in-preview)"},
+  "seed_data_creation": "Created two alarms in a single preview session (containment 01:00-03:00 'FOCUS' with lock on, scheduled 02:00 'WAKE'). localStorage-scoped only.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "All containment UI flows are reachable from a fresh localStorage. The only functional miss is the 'ZONE BREACH' vs 'ALARM PREVIEW' badge copy on the preview ring (ring.tsx L188). The GPS monitor auto-navigate loop remains verifiable only by (a) a native build with real GPS or (b) adding a dev affordance to call setMockPosition during an active containment window. Preview container test harness cannot drive expo-location.watchPositionAsync.",
+  "rca_of_issue": "ZONE BREACH badge not shown on preview: in ring.tsx L188 the ternary is `preview ? 'ALARM PREVIEW' : isContain ? 'ZONE BREACH' : 'ALARM RINGING'`. Because `preview` is evaluated first, containment previews fall into the generic 'ALARM PREVIEW' branch instead of the containment-specific 'ZONE BREACH' label the spec asks for. Fix: swap the ternary order OR render a dedicated second line 'ZONE BREACH' for isContain, independent of preview."
+}

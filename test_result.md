@@ -123,3 +123,19 @@ NOTE: Native behavior (lock-screen alarm, volume lock, SAF sound) CANNOT be vali
 ### agent_communication
 - agent: main
   message: "Added native alarm plugins with full guards. Preview path unchanged (uses expo-notifications fallback). Please run FRONTEND-ONLY regression per test_plan above. Do NOT expect native picker/volume/lock-screen to work in preview — only verify no JS regressions and that the custom-sound PICK button doesn't crash."
+
+## Stay-in-Zone (Containment) alarm — 2026-06 (June)
+New alarm TYPE: "STAY-IN-ZONE" (kind="containment"). Rings whenever the user LEAVES the geofence during a time WINDOW [start,end]; silences automatically on re-entry; re-arms every breach within the window. Lockable like other alarms; lock auto-releases when the window ends (lockUntil = window end).
+Files: src/utils/containment.ts (new: isWindowActive/nextWindowEnd/windowLabel), AlarmContext.tsx (containment monitor effect + containmentAlertId; scheduleAlarm skips containment), alarm-editor.tsx (ALARM TYPE selector, WINDOW START/END pickers, CONTAINMENT ZONE, containment lock copy), ring.tsx (containment mode: ZONE BREACH UI, auto-pop on return via containmentAlertId, SIMULATE RETURN diag, no snooze/manual dismiss), AlarmCard.tsx (window label + STAY IN ZONE badge).
+Monitor logic (foreground; full background needs native build): every 2s, if an enabled containment alarm's window is active -> start location watch; if effectivePosition is OUTSIDE radius -> set containmentAlertId + router.push /ring?containment=1 (log EXIT); when back INSIDE -> clear alert (log ENTRY) and the ring screen auto-pops. Uses mockPosition when set.
+
+### test_plan (containment — frontend; use geolocation mocking / setMockPosition)
+- Editor: toggle ALARM TYPE to STAY-IN-ZONE shows WINDOW START + WINDOW END + CONTAINMENT ZONE; hides DISMISS METHOD/CONDITION; saving with end<=start shows "WINDOW END MUST BE AFTER START".
+- Dashboard: containment alarm shows window label (e.g. 13:00–14:00) and STAY IN ZONE badge.
+- Lock: locking a containment alarm shows "LOCKS NOW AND STAYS LOCKED UNTIL THE WINDOW ENDS"; once saved it cannot be disabled/deleted/edited; UNLOCKS IN countdown shows and copy says "WHEN THE STAY-IN-ZONE WINDOW ENDS".
+- Preview a containment alarm: ring shows "GET BACK INTO THE ZONE", "STAY INSIDE UNTIL HH:MM", distance panel, END PREVIEW button (no snooze).
+- REGRESSION: scheduled alarms, geofence-dismiss alarms, commitment lock countdown/auto-release, custom sound PICK button still work.
+
+### agent_communication
+- agent: main
+  message: "Please test the new STAY-IN-ZONE (containment) alarm, frontend-only. Preview URL base is the app root. Focus on: (1) editor ALARM TYPE switch renders window start/end + containment zone and validation; (2) dashboard card shows window + STAY IN ZONE badge; (3) containment lock copy + immutability + countdown; (4) previewing a containment alarm shows the ZONE BREACH ring with END PREVIEW. The GPS breach->ring->return->silence loop is driven by a 2s monitor in AlarmContext using position; if you can mock geolocation, create a containment alarm whose window is active NOW (set WINDOW START to the current hour, END a couple hours later) with the zone at some coords, then move the mocked position outside the radius to trigger the ring and back inside to auto-silence. If geolocation mocking isn't feasible, validate UI/flows above and note the monitor as not-verifiable in preview. Do NOT expect native background detection in preview."

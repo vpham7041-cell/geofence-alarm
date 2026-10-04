@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { Platform, Pressable, StyleSheet, Vibration, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -24,7 +24,7 @@ const DAY_NAMES = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
 export default function Ring() {
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ alarmId?: string; preview?: string }>();
+  const params = useLocalSearchParams<{ alarmId?: string; preview?: string; containment?: string }>();
   const {
     alarms,
     snoozeAlarm,
@@ -37,14 +37,18 @@ export default function Ring() {
     setMockPosition,
     mockPosition,
     currentPosition,
+    containmentAlertId,
   } = useAlarms();
   const toast = useToast();
 
   const alarm = useMemo(() => alarms.find((a) => a.id === params.alarmId), [alarms, params.alarmId]);
   const preview = params.preview === "1";
-  const geo = alarm?.dismissMode === "geofence";
+  const isContain = params.containment === "1" || alarm?.kind === "containment";
+  const geo = !isContain && alarm?.dismissMode === "geofence";
   const satisfied = alarm ? isDismissSatisfied(alarm) : true;
   const distance = alarm ? distanceTo(alarm) : null;
+  const insideZone = distance !== null && alarm?.radius !== undefined && distance <= alarm.radius;
+  const warn = isContain ? !insideZone : !satisfied;
 
   const scale = useSharedValue(1);
   const flash = useSharedValue(0);
@@ -62,7 +66,7 @@ export default function Ring() {
     if (!nativeAlarm.available && alarm?.soundEnabled && alarm?.customSoundUri) {
       ringtone.play(alarm.customSoundUri);
     }
-    if (geo) startLocationWatch();
+    if (geo || isContain) startLocationWatch();
     return () => {
       cancelAnimation(scale);
       clearInterval(haptic);
@@ -74,21 +78,39 @@ export default function Ring() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Containment: auto-close this screen the moment the monitor says we are back
+  // inside the zone (or the window ended). Only arms after the alert is active
+  // so the first mount never pops prematurely.
+  const armedRef = useRef(false);
   useEffect(() => {
-    if (!satisfied) flash.value = withRepeat(withTiming(1, { duration: 600 }), -1, true);
+    if (!isContain || preview || !alarm) return;
+    if (containmentAlertId === alarm.id) {
+      armedRef.current = true;
+      return;
+    }
+    if (armedRef.current) {
+      Vibration.cancel();
+      ringtone.stop();
+      router.dismissAll?.();
+      router.replace("/(tabs)");
+    }
+  }, [isContain, preview, containmentAlertId, alarm]);
+
+  useEffect(() => {
+    if (warn) flash.value = withRepeat(withTiming(1, { duration: 600 }), -1, true);
     else {
       cancelAnimation(flash);
       flash.value = withTiming(0, { duration: 200 });
     }
     return () => cancelAnimation(flash);
-  }, [satisfied, flash]);
+  }, [warn, flash]);
 
   useEffect(() => {
     if (alarm === undefined && params.alarmId) router.back();
   }, [alarm, params.alarmId]);
 
   const iconStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
-  const borderStyle = useAnimatedStyle(() => ({ opacity: satisfied ? 0 : 0.35 + flash.value * 0.65 }));
+  const borderStyle = useAnimatedStyle(() => ({ opacity: warn ? 0.35 + flash.value * 0.65 : 0 }));
 
   if (!alarm) {
     return (
@@ -99,7 +121,15 @@ export default function Ring() {
   }
 
   const canDismiss = !geo || satisfied;
-  const accent = geo ? (satisfied ? COLORS.brand : COLORS.warning) : COLORS.brand;
+  const accent = isContain
+    ? insideZone
+      ? COLORS.brand
+      : COLORS.error
+    : geo
+      ? satisfied
+        ? COLORS.brand
+        : COLORS.warning
+      : COLORS.brand;
 
   const stop = () => {
     Vibration.cancel();
@@ -154,8 +184,8 @@ export default function Ring() {
 
       <View style={[styles.top, { paddingTop: insets.top + SPACING.xl }]}>
         <View style={styles.badge}>
-          <MaterialCommunityIcons name="alarm" size={16} color={accent} />
-          <Mono size={FONT_SIZE.sm} color={accent} weight="bold">{preview ? "ALARM PREVIEW" : "ALARM RINGING"}</Mono>
+          <MaterialCommunityIcons name={isContain ? "map-marker-alert" : "alarm"} size={16} color={accent} />
+          <Mono size={FONT_SIZE.sm} color={accent} weight="bold">{isContain ? (preview ? "ZONE BREACH · PREVIEW" : "ZONE BREACH") : preview ? "ALARM PREVIEW" : "ALARM RINGING"}</Mono>
         </View>
       </View>
 
@@ -165,10 +195,34 @@ export default function Ring() {
         </Animated.View>
 
         <Display testID="ring-time" size={FONT_SIZE["4xl"]} weight="bold" color={COLORS.onSurface} style={{ marginTop: SPACING.lg, letterSpacing: 2 }}>
-          {pad(alarm.hour)}:{pad(alarm.minute)}
+          {isContain ? `${pad(alarm.hour)}:${pad(alarm.minute)}–${pad(alarm.endHour ?? alarm.hour)}:${pad(alarm.endMinute ?? alarm.minute)}` : `${pad(alarm.hour)}:${pad(alarm.minute)}`}
         </Display>
         <Display size={FONT_SIZE.xl} weight="semi" color={COLORS.brand}>{(alarm.label || "ALARM").toUpperCase()}</Display>
         <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary} style={{ marginTop: 2 }}>{repeat}</Mono>
+
+        {isContain && (
+          <View style={styles.geoPanel}>
+            <View style={styles.geoRow}>
+              <MaterialCommunityIcons name={insideZone ? "shield-check" : "run-fast"} size={16} color={accent} />
+              <Mono size={FONT_SIZE.sm} color={accent} weight="bold">
+                {insideZone ? "INSIDE ZONE" : "GET BACK INTO THE ZONE"}
+              </Mono>
+            </View>
+            <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>
+              STAY INSIDE UNTIL {pad(alarm.endHour ?? alarm.hour)}:{pad(alarm.endMinute ?? alarm.minute)} · R={alarm.radius}M
+            </Mono>
+            <View style={styles.geoMeta}>
+              <View>
+                <Mono size={10} color={COLORS.onSurfaceSecondary}>DIST FROM ZONE EDGE</Mono>
+                <Display testID="ring-distance" size={FONT_SIZE.xl} weight="bold" color={accent}>{formatDistance(distance)}</Display>
+              </View>
+              <Mono size={10} color={mockPosition ? COLORS.warning : currentPosition ? COLORS.brand : COLORS.error}>
+                {mockPosition ? "SIM" : currentPosition ? "GPS" : "NO FIX"}
+              </Mono>
+            </View>
+            <Mono size={10} color={COLORS.onSurfaceSecondary}>ALARM STOPS AUTOMATICALLY WHEN YOU RETURN</Mono>
+          </View>
+        )}
 
         {geo && (
           <View style={styles.geoPanel}>
@@ -196,27 +250,50 @@ export default function Ring() {
       </View>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + SPACING.lg }]}>
-        {geo && !satisfied && (
-          <Pressable testID="ring-simulate" onPress={handleSimulate} style={styles.diag}>
-            <MaterialCommunityIcons name="flask-outline" size={16} color={COLORS.info} />
-            <Mono size={FONT_SIZE.sm} color={COLORS.info}>DIAGNOSTIC · SIMULATE {alarm.condition === "departure" ? "DEPARTURE" : "ARRIVAL"}</Mono>
-          </Pressable>
+        {isContain && !preview ? (
+          <>
+            <View style={styles.diag}>
+              <MaterialCommunityIcons name="lock" size={16} color={COLORS.error} />
+              <Mono size={FONT_SIZE.sm} color={COLORS.error}>RETURN TO THE ZONE TO SILENCE — NO MANUAL DISMISS</Mono>
+            </View>
+            <Pressable testID="ring-simulate" onPress={handleSimulate} style={styles.diag}>
+              <MaterialCommunityIcons name="flask-outline" size={16} color={COLORS.info} />
+              <Mono size={FONT_SIZE.sm} color={COLORS.info}>DIAGNOSTIC · SIMULATE RETURN</Mono>
+            </Pressable>
+          </>
+        ) : isContain && preview ? (
+          <TacticalButton
+            testID="ring-dismiss"
+            label="END PREVIEW"
+            variant="primary"
+            onPress={handleDismiss}
+            icon={<MaterialCommunityIcons name="close-circle-outline" size={18} color={COLORS.onSurfaceInverse} />}
+          />
+        ) : (
+          <>
+            {geo && !satisfied && (
+              <Pressable testID="ring-simulate" onPress={handleSimulate} style={styles.diag}>
+                <MaterialCommunityIcons name="flask-outline" size={16} color={COLORS.info} />
+                <Mono size={FONT_SIZE.sm} color={COLORS.info}>DIAGNOSTIC · SIMULATE {alarm.condition === "departure" ? "DEPARTURE" : "ARRIVAL"}</Mono>
+              </Pressable>
+            )}
+            <TacticalButton
+              testID="ring-snooze"
+              label="SNOOZE +9 MIN"
+              variant="ghost"
+              onPress={handleSnooze}
+              icon={<MaterialCommunityIcons name="alarm-snooze" size={18} color={COLORS.brand} />}
+            />
+            <TacticalButton
+              testID="ring-dismiss"
+              label={canDismiss ? "DISMISS" : "DISMISS LOCKED"}
+              variant={canDismiss ? "primary" : "ghost"}
+              disabled={!canDismiss}
+              onPress={handleDismiss}
+              icon={<MaterialCommunityIcons name={canDismiss ? "close-circle-outline" : "lock"} size={18} color={canDismiss ? COLORS.onSurfaceInverse : COLORS.brand} />}
+            />
+          </>
         )}
-        <TacticalButton
-          testID="ring-snooze"
-          label="SNOOZE +9 MIN"
-          variant="ghost"
-          onPress={handleSnooze}
-          icon={<MaterialCommunityIcons name="alarm-snooze" size={18} color={COLORS.brand} />}
-        />
-        <TacticalButton
-          testID="ring-dismiss"
-          label={canDismiss ? "DISMISS" : "DISMISS LOCKED"}
-          variant={canDismiss ? "primary" : "ghost"}
-          disabled={!canDismiss}
-          onPress={handleDismiss}
-          icon={<MaterialCommunityIcons name={canDismiss ? "close-circle-outline" : "lock"} size={18} color={canDismiss ? COLORS.onSurfaceInverse : COLORS.brand} />}
-        />
       </View>
     </View>
   );
