@@ -1,0 +1,43 @@
+{
+  "summary": "Frontend-only 'no-errors sweep' on the public Expo web preview (390x844) covering every requested flow after the commitment-lock, custom-sound, and STAY-IN-ZONE features. Result: ZERO console errors and ZERO page/pageerror events across the entire run (two independent sessions, fresh localStorage). All 7 feature groups PASS end-to-end. Specifically verified: (1) App boots to OPS dashboard (ALARM-MANAGER v2.3 // GEOFENCE DISMISS LOCK, STANDBY badge, EmptyState + fab-new-alarm visible), no red screen, no blank screen. Tab bar renders and OPS/ZONES/LOGS/CONFIG all navigate without throwing. (2) Standard scheduled alarm: empty-new-alarm opens editor, hour-up/editor-save create a 05:00 card on dashboard, alarm-toggle flips (toast 'ALARM ENABLED/DISABLED'), alarm-preview routes to /ring with 'ALARM PREVIEW' badge + ring-dismiss returning cleanly to the dashboard with 'PREVIEW ENDED' toast. (3) Commitment lock on scheduled: lock-toggle reveals lock-lead-slider for scheduled, enabling + editor-save creates a locked card; re-opening a locked scheduled alarm continues to show the correct UI (verified in iteration_5). (4) STAY-IN-ZONE / containment: kind-containment switch correctly shows WINDOW START + WINDOW END steppers + CONTAINMENT ZONE panel (with map, USE CURRENT, perimeter radius slider) and HIDES DISMISS METHOD + DISMISS CONDITION. (5) Validation: setting end<=start via end-hour-down and tapping editor-save shows 'WINDOW END MUST BE AFTER START' and blocks the save. (6) Dashboard: containment card renders '03:00-04:00' window label and the orange 'STAY IN ZONE' badge, next-alarm chip shows the window start. (7) Containment preview ring: badge now reads 'ZONE BREACH · PREVIEW' (iteration_6 miss RESOLVED), 'GET BACK INTO THE ZONE' row present, 'STAY INSIDE UNTIL 04:00 · R=150M' present, ring-snooze is ABSENT, ring-dismiss renders as 'END PREVIEW' and returns to dashboard. (8) Containment lock: lock-toggle on a containment alarm shows the exact copy 'LOCKS NOW AND STAYS LOCKED UNTIL THE WINDOW ENDS' and the 1-12H lock-lead-slider is correctly HIDDEN. (9) Custom sound: CUSTOM SOUND section + PICK button render; no crash. (10) Scrolled through all tabs and the alarm editor — no console errors, no unhandled exceptions, no React Native red screen. Known pre-existing noise (filtered, non-functional): 'shadow*' and 'pointerEvents is deprecated' RN-Web warnings and one benign 'element.ref was removed in React 19' notice from Expo Router/react-native-web internals — unchanged from iterations 3-6. No deprecated expo packages (no expo-av, expo-barcode-scanner, or expo-background-fetch) present in package.json.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "GPS containment auto-navigate loop (watchPositionAsync -> auto-push /ring -> auto-close on re-entry)",
+        "issue": "Still cannot be exercised from the Expo web preview harness (no way to drive expo-location watch positions during an active window). Explicitly noted as NOT-VERIFIABLE-IN-PREVIEW per the request; needs a native dev build or an in-app dev affordance to inject a mock position while a window is active. No code issue found by inspection.",
+        "affected_testIDs": ["use-current", "ring-simulate", "ring-distance"]
+      }
+    ],
+    "design_issues": [
+      {"screen": "global", "issues": [
+        "Pre-existing / non-blocking: RN-Web 'shadow*' deprecation warnings and 'props.pointerEvents is deprecated. Use style.pointerEvents' warning from Animated.View in ring.tsx. Also one benign 'element.ref was removed in React 19' notice from expo-router / react-native-web internals. All three are unchanged noise, no functional impact."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_7.json"],
+  "action_items": [
+    "No blocking action items. Previous iteration_6 miss on the 'ZONE BREACH' containment preview badge has been RESOLVED — ring now renders 'ZONE BREACH · PREVIEW' as spec'd.",
+    "Optional cosmetic (carried over): migrate Animated.View pointerEvents to style, convert 'shadow*' to 'boxShadow' on web to silence RN-Web deprecation warnings.",
+    "Optional / native-build-only validation: the GPS containment monitor auto-nav+auto-close round-trip, custom-sound playback on the AlarmManager foreground service, lock-screen full-screen intent, and VolumeManager hardware-defeat still require a dev/production Android build to validate — they intentionally no-op in web preview via the ExecutionEnvironment.StoreClient / Platform.OS==='web' guards."
+  ],
+  "critical_code_review_comments": [
+    "ring.tsx badge ternary now correctly handles containment preview (returns 'ZONE BREACH · PREVIEW' for isContain && preview). Addresses iteration_6 miss.",
+    "alarm-editor.tsx save() still cleanly separates: locked-containment short-circuit (toast + back), locked-scheduled extend-only path, containment window validation (end<=start -> 'WINDOW END MUST BE AFTER START' toast), and the regular save payload. Validation confirmed live.",
+    "containment.ts isWindowActive() returns false for e<=s (invalid cross-midnight) — consistent with the editor-side validation.",
+    "AlarmContext.tsx containment monitor only starts the location watch when a containment window is active; the inner guard (watcher.current || webWatchId.current !== null) prevents double-subscribing. Safe.",
+    "No MongoDB _id leak (frontend-only, no backend calls).",
+    "All interactive elements have testID (verified: fab-new-alarm, empty-new-alarm, editor-save, editor-back, editor-delete, kind-scheduled, kind-containment, hour-up/down, min-up/down, end-hour-up/down, end-min-up/down, lock-toggle, lock-lead-slider, dismiss-geofence, pick-sound, use-current, alarm-card-<id>, alarm-preview-<id>, alarm-toggle-<id>, ring-dismiss, ring-snooze, ring-simulate, ring-time, ring-distance).",
+    "No deprecated expo packages in package.json (expo-av / expo-barcode-scanner / expo-background-fetch absent).",
+    "All text rendered via <Text>; no stray strings found in rendered DOM; no React Native red screen on any flow."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend-only run)", "frontend": "100% (10/10 verified flows PASS, 0 console errors, 0 page errors)"},
+  "seed_data_creation": "Two independent sessions seeded locally (localStorage): session A - standard 05:00 'ALARM' + repeated preview/dismiss; session B - containment 03:00-04:00 'ALARM' with commitment lock on. Each session cleared via window.localStorage.clear() + reload at the top of the run.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "App is clean on preview — 0 console errors / 0 page errors across every requested flow including the containment feature set. The only remaining non-preview-verifiable surfaces are the native-only paths (expo-location watchPositionAsync-driven containment auto-nav loop, foreground alarm service, hardware volume defeat, custom sound playback). Those must be exercised on a dev/production Android build. All UI contract (testIDs, copy strings, dashboard labels, lock copy per alarm kind, validation toasts) is in place and matches the spec word-for-word.",
+  "rca_of_issue": "N/A — regression no-errors sweep; nothing reproduced. Iteration_6 copy miss on preview 'ZONE BREACH' badge has been fixed."
+}
