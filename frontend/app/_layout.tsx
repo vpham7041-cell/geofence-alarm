@@ -62,7 +62,6 @@ export default function RootLayout() {
                 >
                   <Stack.Screen name="index" />
                   <Stack.Screen name="(tabs)" />
-                  <Stack.Screen name="geofence" />
                   <Stack.Screen name="morning" />
                   <Stack.Screen name="morning-settings" />
                   <Stack.Screen

@@ -1,5 +1,7 @@
 import React from "react";
-import { StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
+import { router } from "expo-router";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { COLORS, FONT_SIZE, SPACING } from "@/src/theme/tokens";
 import { Display, Mono, StatusDot } from "@/src/components/ui";
@@ -10,6 +12,7 @@ interface Props {
   statusColor?: string;
   statusLabel?: string;
   right?: React.ReactNode;
+  home?: boolean;
 }
 
 export default function ScreenHeader({
@@ -18,11 +21,22 @@ export default function ScreenHeader({
   statusColor = COLORS.brand,
   statusLabel,
   right,
+  home,
 }: Props) {
   const insets = useSafeAreaInsets();
   return (
     <View style={[styles.wrap, { paddingTop: insets.top + SPACING.md }]}>
       <View style={styles.row}>
+        {home && (
+          <Pressable
+            testID="header-home"
+            onPress={() => router.replace("/")}
+            hitSlop={10}
+            style={({ pressed }) => [styles.home, { opacity: pressed ? 0.6 : 1 }]}
+          >
+            <MaterialCommunityIcons name="chevron-left" size={24} color={COLORS.brand} />
+          </Pressable>
+        )}
         <View style={{ flex: 1 }}>
           <Display size={FONT_SIZE["2xl"]} weight="bold" style={styles.title}>
             {title}
@@ -57,6 +71,15 @@ const styles = StyleSheet.create({
   },
   row: { flexDirection: "row", alignItems: "center", gap: SPACING.md },
   title: { letterSpacing: 2 },
+  home: {
+    width: 36,
+    height: 36,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   status: {
     flexDirection: "row",
     alignItems: "center",

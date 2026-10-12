@@ -22,9 +22,9 @@ Dark tactical/HUD Expo alarm app. Alarms fire at a scheduled time; a geofence co
 - @rnmapbox/maps (tactical map)
 
 ## Navigation (June 2026)
-- App opens to a HUB (app/index.tsx) with two cards: GEOFENCE ALARM (/geofence) and MORNING ALARM (/morning). Back via SubHeader.
-- Existing tabs dashboard moved from (tabs)/index.tsx -> (tabs)/ops.tsx (route /ops); still intact, no longer the landing. ring.tsx dismiss -> router.replace("/").
-- Placeholder: /geofence (empty). /morning shows Light-Dismiss status + link to /morning-settings.
+- App opens to a HUB (app/index.tsx) with two cards: GEOFENCE ALARM and MORNING ALARM (/morning). Back via SubHeader / header-home.
+- GEOFENCE ALARM card -> router.push("/ops") = the existing tabs dashboard (OPS/ZONES/LOGS/CONFIG) which holds ALL geofence + stay-in-zone alarm features. OPS header title renamed to "GEOFENCE ALARM" and has a `home` back chevron (ScreenHeader home prop -> router.replace("/")).
+- The empty /geofence placeholder page was REMOVED (it orphaned the geofence features and looked "broken"). ring.tsx dismiss -> router.replace("/").
 
 ## Morning light-dismiss (foreground-only for now)
 - Phone ambient light sensor (expo-sensors LightSensor, Android-only) via src/utils/lightSensor.ts (guarded; DARK_LUX=15).

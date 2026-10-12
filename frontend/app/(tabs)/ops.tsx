@@ -51,10 +51,11 @@ export default function OpsDashboard() {
   return (
     <View style={styles.container}>
       <ScreenHeader
-        title="ALARM-MANAGER"
+        title="GEOFENCE ALARM"
         subtitle="v2.3 // GEOFENCE DISMISS LOCK"
         statusColor={enabledCount > 0 ? COLORS.brand : COLORS.onSurfaceSecondary}
         statusLabel={enabledCount > 0 ? "ARMED" : "STANDBY"}
+        home
       />
 
       {loading ? (

@@ -30,7 +30,7 @@ export default function Hub() {
           title="GEOFENCE ALARM"
           subtitle="LOCATION-GATED ALARMS & STAY-IN-ZONE"
           texture={IMAGES.topoTexture}
-          onPress={() => router.push("/geofence")}
+          onPress={() => router.push("/ops")}
         />
         <ModuleCard
           testID="hub-morning"
