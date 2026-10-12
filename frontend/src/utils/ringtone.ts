@@ -90,6 +90,31 @@ export const ringtone = {
     }
   },
 
+  // Plays the bundled alarm tone on loop (used by the morning light alarm,
+  // which has no user-picked sound).
+  async playDefault() {
+    if (!AudioModule?.createAudioPlayer) return;
+    try {
+      this.stop();
+      if (AudioModule.setAudioModeAsync) {
+        await AudioModule.setAudioModeAsync({
+          playsInSilentMode: true,
+          shouldPlayInBackground: true,
+          interruptionMode: "doNotMix",
+          shouldRouteThroughEarpiece: false,
+        });
+      }
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const p = AudioModule.createAudioPlayer(require("@/assets/sounds/alarm.wav"));
+      p.loop = true;
+      p.volume = 1;
+      p.play();
+      player = p;
+    } catch {
+      /* ignore */
+    }
+  },
+
   stop() {
     if (player) {
       try {

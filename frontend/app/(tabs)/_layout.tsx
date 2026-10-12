@@ -48,7 +48,7 @@ export default function TabsLayout() {
       }}
     >
       <Tabs.Screen
-        name="index"
+        name="ops"
         options={{
           title: "OPS",
           tabBarIcon: ({ color, focused }) => (

@@ -21,6 +21,18 @@ Dark tactical/HUD Expo alarm app. Alarms fire at a scheduled time; a geofence co
 - expo-document-picker + expo-file-system (custom sound)
 - @rnmapbox/maps (tactical map)
 
+## Navigation (June 2026)
+- App opens to a HUB (app/index.tsx) with two cards: GEOFENCE ALARM (/geofence) and MORNING ALARM (/morning). Back via SubHeader.
+- Existing tabs dashboard moved from (tabs)/index.tsx -> (tabs)/ops.tsx (route /ops); still intact, no longer the landing. ring.tsx dismiss -> router.replace("/").
+- Placeholder: /geofence (empty). /morning shows Light-Dismiss status + link to /morning-settings.
+
+## Morning light-dismiss (foreground-only for now)
+- Phone ambient light sensor (expo-sensors LightSensor, Android-only) via src/utils/lightSensor.ts (guarded; DARK_LUX=15).
+- Rule persisted (K_MORNING): { enabled, startHour/Minute, endHour/Minute }. Configured in app/morning-settings.tsx (enable toggle + window steppers + live lux + FORCE DARK/LIT/USE SENSOR diagnostics).
+- AlarmContext: morningLight + setMorningLight; subscribes to lux while enabled; monitor (1.5s) — during the daily window, if effective lux (mockLux ?? sensor) < DARK_LUX -> lightAlertActive + router.push("/light-ring"); when lux >= DARK_LUX -> clear (ring auto-pops). mockLux powers web/iOS testing.
+- app/light-ring.tsx: full-screen "TURN THE LIGHTS ON" with vibration + looping bundled tone (assets/sounds/alarm.wav via ringtone.playDefault()); auto-closes when lights come back on / window ends; no manual dismiss.
+- LIMITATION (user-agreed): foreground-only. Background/screen-off needs an Android foreground service in a native build (to be added later). iOS has no light sensor.
+
 ## Recent changes
 - Stay-in-zone (containment) alarm: new ALARM TYPE. Has a time WINDOW (start→end). Rings whenever you LEAVE the geofence during the window; auto-silences on re-entry; re-arms each breach. Rings immediately if outside when the window starts. Lockable (auto-unlocks when window ends). Repeats on chosen days. Foreground monitor in AlarmContext (2s tick); full background detection needs a native build.
   - Files: src/utils/containment.ts, AlarmContext.tsx (monitor + containmentAlertId), alarm-editor.tsx (ALARM TYPE + window pickers), ring.tsx (ZONE BREACH mode), AlarmCard.tsx (window label + STAY IN ZONE badge).

@@ -60,13 +60,24 @@ export default function RootLayout() {
                     contentStyle: { backgroundColor: COLORS.surface },
                   }}
                 >
+                  <Stack.Screen name="index" />
                   <Stack.Screen name="(tabs)" />
+                  <Stack.Screen name="geofence" />
+                  <Stack.Screen name="morning" />
+                  <Stack.Screen name="morning-settings" />
                   <Stack.Screen
                     name="alarm-editor"
                     options={{ presentation: "modal" }}
                   />
                   <Stack.Screen
                     name="ring"
+                    options={{
+                      presentation: "fullScreenModal",
+                      gestureEnabled: false,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="light-ring"
                     options={{
                       presentation: "fullScreenModal",
                       gestureEnabled: false,

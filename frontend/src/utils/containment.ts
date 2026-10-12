@@ -49,3 +49,32 @@ export function nextWindowEnd(a: Alarm, from: Date = new Date()): number {
 export function windowLabel(a: Alarm): string {
   return `${pad(a.hour)}:${pad(a.minute)}–${pad(a.endHour ?? a.hour)}:${pad(a.endMinute ?? a.minute)}`;
 }
+
+export interface MorningLightRule {
+  enabled: boolean;
+  startHour: number;
+  startMinute: number;
+  endHour: number;
+  endMinute: number;
+}
+
+export const DEFAULT_MORNING_LIGHT: MorningLightRule = {
+  enabled: false,
+  startHour: 6,
+  startMinute: 30,
+  endHour: 7,
+  endMinute: 30,
+};
+
+/** Is `now` inside the morning rule's daily [start,end) window? */
+export function isRuleWindowActive(r: MorningLightRule, now: Date = new Date()): boolean {
+  const s = r.startHour * 60 + r.startMinute;
+  const e = r.endHour * 60 + r.endMinute;
+  if (e <= s) return false;
+  const cur = now.getHours() * 60 + now.getMinutes();
+  return cur >= s && cur < e;
+}
+
+export function ruleWindowLabel(r: MorningLightRule): string {
+  return `${pad(r.startHour)}:${pad(r.startMinute)}–${pad(r.endHour)}:${pad(r.endMinute)}`;
+}

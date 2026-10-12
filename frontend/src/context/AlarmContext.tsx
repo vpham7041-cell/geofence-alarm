@@ -15,13 +15,15 @@ import { router } from "expo-router";
 import { storage } from "@/src/utils/storage";
 import { nativeAlarm } from "@/src/utils/nativeAlarm";
 import { haversine, Coord } from "@/src/utils/geo";
-import { isWindowActive } from "@/src/utils/containment";
+import { isWindowActive, isRuleWindowActive, MorningLightRule, DEFAULT_MORNING_LIGHT } from "@/src/utils/containment";
+import { subscribeLux, isLightSensorAvailable, DARK_LUX } from "@/src/utils/lightSensor";
 import { Alarm, LogEvent, LogType, Zone } from "@/src/types";
 
 const K_ALARMS = "am.alarms";
 const K_ZONES = "am.zones";
 const K_LOGS = "am.logs";
 const K_PERSIST = "am.persistentStatus";
+const K_MORNING = "am.morningLight";
 
 // expo-notifications is intentionally NOT statically imported. On Android inside
 // Expo Go (SDK 53+) the module logs a prominent "push notifications removed from
@@ -69,6 +71,14 @@ interface AlarmContextValue {
   currentPosition: Coord | null;
   mockPosition: Coord | null;
   containmentAlertId: string | null;
+  // Morning light-dismiss
+  morningLight: MorningLightRule;
+  setMorningLight: (patch: Partial<MorningLightRule>) => void;
+  lightLux: number | null;
+  lightSensorAvailable: boolean;
+  lightAlertActive: boolean;
+  mockLux: number | null;
+  setMockLux: (lux: number | null) => void;
   permission: Location.PermissionStatus | "undetermined";
   canAskAgain: boolean;
   addAlarm: (
@@ -109,6 +119,11 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   const [currentPosition, setCurrentPosition] = useState<Coord | null>(null);
   const [mockPosition, setMockPositionState] = useState<Coord | null>(null);
   const [containmentAlertId, setContainmentAlertId] = useState<string | null>(null);
+  const [morningLight, setMorningLightState] = useState<MorningLightRule>(DEFAULT_MORNING_LIGHT);
+  const [lightLux, setLightLux] = useState<number | null>(null);
+  const [lightSensorAvailable, setLightSensorAvailable] = useState(false);
+  const [lightAlertActive, setLightAlertActive] = useState(false);
+  const [mockLux, setMockLuxState] = useState<number | null>(null);
   const [permission, setPermission] = useState<
     Location.PermissionStatus | "undetermined"
   >("undetermined");
@@ -124,21 +139,44 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   const effectivePositionRef = useRef<Coord | null>(null);
   const containmentAlertRef = useRef<string | null>(null);
   const containmentWatchRef = useRef<boolean>(false);
+  const morningLightRef = useRef<MorningLightRule>(DEFAULT_MORNING_LIGHT);
+  morningLightRef.current = morningLight;
+  const luxRef = useRef<number | null>(null);
+  const mockLuxRef = useRef<number | null>(null);
+  mockLuxRef.current = mockLux;
+  const lightAlertRef = useRef(false);
 
   useEffect(() => {
     (async () => {
-      const [a, z, l, p] = await Promise.all([
+      const [a, z, l, p, ml] = await Promise.all([
         storage.getItem<Alarm[]>(K_ALARMS, []),
         storage.getItem<Zone[]>(K_ZONES, []),
         storage.getItem<LogEvent[]>(K_LOGS, []),
         storage.getItem<boolean>(K_PERSIST, true),
+        storage.getItem<MorningLightRule>(K_MORNING, DEFAULT_MORNING_LIGHT),
       ]);
       setAlarms((a as Alarm[]) ?? []);
       setZones((z as Zone[]) ?? []);
       setLogs((l as LogEvent[]) ?? []);
       setPersistentStatusState(p === null ? true : (p as boolean));
+      setMorningLightState({ ...DEFAULT_MORNING_LIGHT, ...((ml as MorningLightRule) ?? {}) });
       setLoading(false);
     })();
+    isLightSensorAvailable().then(setLightSensorAvailable);
+  }, []);
+
+  const setMorningLight = useCallback((patch: Partial<MorningLightRule>) => {
+    setMorningLightState((prev) => {
+      const next = { ...prev, ...patch };
+      morningLightRef.current = next;
+      storage.setItem(K_MORNING, next);
+      return next;
+    });
+  }, []);
+
+  const setMockLux = useCallback((lux: number | null) => {
+    mockLuxRef.current = lux;
+    setMockLuxState(lux);
   }, []);
 
   const persistAlarms = useCallback((next: Alarm[]) => {
@@ -568,6 +606,57 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, addLog]);
 
+  // ---- morning light-dismiss ----
+  // Subscribe to the ambient light sensor while the rule is enabled (also powers
+  // the live lux readout in Morning Settings). Foreground-only for now.
+  useEffect(() => {
+    if (!morningLight.enabled) {
+      luxRef.current = null;
+      setLightLux(null);
+      return;
+    }
+    const unsub = subscribeLux((lx) => {
+      luxRef.current = lx;
+      setLightLux(lx);
+    }, 1000);
+    return unsub;
+  }, [morningLight.enabled]);
+
+  // Monitor: during the window, if the room is dark (lux < DARK_LUX) ring the
+  // morning alarm until the lights come back on. Re-arms every time it goes dark.
+  useEffect(() => {
+    if (loading) return;
+    const tick = () => {
+      const r = morningLightRef.current;
+      const active = r.enabled && isRuleWindowActive(r, new Date());
+      if (!active) {
+        if (lightAlertRef.current) {
+          lightAlertRef.current = false;
+          setLightAlertActive(false);
+        }
+        return;
+      }
+      const lux = mockLuxRef.current ?? luxRef.current;
+      if (lux === null || lux === undefined) return; // no reading yet
+      if (lux < DARK_LUX) {
+        if (!lightAlertRef.current) {
+          lightAlertRef.current = true;
+          setLightAlertActive(true);
+          addLog("EXIT", `LIGHTS OFF (${Math.round(lux)} LUX) — MORNING ALARM`);
+          router.push("/light-ring");
+        }
+      } else if (lightAlertRef.current) {
+        lightAlertRef.current = false;
+        setLightAlertActive(false);
+        addLog("ENTRY", `LIGHTS ON (${Math.round(lux)} LUX) — ALARM SILENCED`);
+      }
+    };
+    tick();
+    const iv = setInterval(tick, 1500);
+    return () => clearInterval(iv);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, addLog]);
+
   // Always-on operational notification — shown even when NO alarm is enabled,
   // so the app keeps a persistent footprint and alarms trigger reliably.
   useEffect(() => {
@@ -585,6 +674,13 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       currentPosition,
       mockPosition,
       containmentAlertId,
+      morningLight,
+      setMorningLight,
+      lightLux: mockLux ?? lightLux,
+      lightSensorAvailable,
+      lightAlertActive,
+      mockLux,
+      setMockLux,
       permission,
       canAskAgain,
       addAlarm,
@@ -615,6 +711,13 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       currentPosition,
       mockPosition,
       containmentAlertId,
+      morningLight,
+      setMorningLight,
+      lightLux,
+      mockLux,
+      lightSensorAvailable,
+      lightAlertActive,
+      setMockLux,
       permission,
       canAskAgain,
       addAlarm,

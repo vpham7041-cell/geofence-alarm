@@ -92,7 +92,7 @@ export default function Ring() {
       Vibration.cancel();
       ringtone.stop();
       router.dismissAll?.();
-      router.replace("/(tabs)");
+      router.replace("/");
     }
   }, [isContain, preview, containmentAlertId, alarm]);
 

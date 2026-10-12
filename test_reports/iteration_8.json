@@ -1,0 +1,34 @@
+{
+  "summary": "Frontend-only comprehensive validation of NEW hub navigation + MORNING ALARM light-dismiss feature on public Expo web preview (390x844, fresh localStorage). 23/23 checks PASS end-to-end, 0 console errors, 0 pageerror events. Verified: (1) HUB at '/' shows ALARM-MANAGER header, 'SELECT MODULE' subtitle, hub-geofence and hub-morning cards both rendered. (2) hub-geofence routes to /geofence and renders the 'GEOFENCE MODULE' placeholder without crashing; sub-back returns to the hub ('SELECT MODULE' visible again). (3) hub-morning routes to /morning showing the light-dismiss-card (reading 'OFF' initially) and the open-morning-settings button. (4) /morning-settings: light-enable Switch reveals start-hour-up/down, start-min-up/down, end-hour-up/down, end-min-up/down steppers, a lux-value Display, the 'UNAVAILABLE (ANDROID ONLY)' sensor-status badge (expected on web), and the three DIAGNOSTIC buttons sim-dark / sim-lit / sim-clear. (5) Validation: setting end<=start (end 00:00, start 06:30) correctly shows the '// END MUST BE AFTER START' warning. (6) LIGHT ALARM LOOP (positive): widened window to 00:00->23:59 so current time is covered, tapped FORCE DARK (sim-dark), the app auto-navigated to /light-ring showing 'TURN THE LIGHTS ON', 'LIGHTS OFF' badge, and the lux readout; tapping light-sim-on (DIAGNOSTIC · SIMULATE LIGHTS ON) auto-closed the alarm back to '/' hub as spec'd. (7) NEGATIVE case: shrank window to 00:00->00:01 (current time NOT covered), cleared mock with sim-clear, then tapped sim-dark — did NOT navigate to /light-ring, stayed on /morning-settings. (8) REGRESSION: /ops dashboard still renders, /zones, /telemetry, /settings all reachable by URL and render content, /alarm-editor still renders. No React Native red screen, no stray text, all testIDs present and tappable. Known pre-existing non-functional RN-Web warnings (shadow*, pointerEvents, element.ref React 19 notice) remain filtered out — unchanged from iteration_7. No deprecated expo packages detected.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_8.json"],
+  "action_items": [
+    "No blocking action items. Feature contract matches spec word-for-word.",
+    "Native-only (unverifiable in web preview, by design): the real expo-sensors LightSensor subscription on Android, foreground alarm sound playback via ringtone.playDefault, hardware vibration, and full-screen intent on lockscreen all require a dev/production Android build. The DIAGNOSTIC harness (sim-dark/sim-lit/sim-clear + light-sim-on) correctly stands in for the sensor on web."
+  ],
+  "critical_code_review_comments": [
+    "index.tsx (hub): correct testIDs (hub-geofence, hub-morning), uses router.push to /geofence and /morning; Pressable with proper opacity feedback.",
+    "morning.tsx: light-dismiss-card and open-morning-settings both route to /morning-settings; armed-state copy uses ruleWindowLabel(morningLight) correctly; status chip switches ARMED/OFF based on morningLight.enabled.",
+    "morning-settings.tsx: steppers wrap 0-23/0-59 via modulo; end<=start warning uses minute math endH*60+endM <= startH*60+startM — matches isRuleWindowActive which also returns false for e<=s (consistent); DIAGNOSTIC buttons set mockLux (0 / 400 / null) correctly.",
+    "AlarmContext.tsx: morning monitor only fires while rule.enabled AND isRuleWindowActive(now); uses mockLuxRef ?? luxRef so DIAGNOSTIC overrides the sensor on web; router.push('/light-ring') on first dark reading and auto-silences on lights-on; lightLux value exposed to UI uses mockLux ?? lightLux so lux-value Display updates immediately when sim-dark/sim-lit is tapped.",
+    "light-ring.tsx: tracks lightAlertActive via armedRef and dismissAll + replace('/') on clear — verified round-trip (sim-dark -> /light-ring -> light-sim-on -> back to hub). light-sim-on only renders when !lightSensorAvailable (expected on web).",
+    "lightSensor.ts: graceful web/iOS fallback — try/require guards expo-sensors so missing module doesn't throw; DARK_LUX=15 threshold used consistently in UI and monitor.",
+    "containment.ts isRuleWindowActive: returns false for e<=s — matches the editor-side '// END MUST BE AFTER START' warning. NEGATIVE case confirmed in preview.",
+    "No MongoDB _id leak (frontend-only, no backend calls).",
+    "All interactive elements have testID: hub-geofence, hub-morning, sub-back, light-dismiss-card, open-morning-settings, light-enable, start-hour-up/down/value, start-min-up/down/value, end-hour-up/down/value, end-min-up/down/value, lux-value, sim-dark, sim-lit, sim-clear, light-sim-on.",
+    "No deprecated expo packages in package.json (expo-av / expo-barcode-scanner / expo-background-fetch absent). Uses expo-sensors (correct for LightSensor), expo-haptics, expo-router, react-native-reanimated (all current)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend-only run)", "frontend": "100% (23/23 checks PASS, 0 console errors, 0 page errors)"},
+  "seed_data_creation": "Single fresh session on web preview — localStorage cleared and reloaded at the top of the run. All state (morningLight rule, mockLux) persisted via AsyncStorage web adapter during the same session as required.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Hub nav + MORNING light-dismiss is 100% clean on web preview. Full happy path and the required negative case both verified. Entire regression surface (/ops, /zones, /telemetry, /settings, /alarm-editor) still renders. Any remaining native-only validation (real LightSensor readings, Android foreground service, lockscreen full-screen intent, Vibration, ringtone.playDefault volume control) must be done on an Android dev/production build — those paths intentionally no-op on web via Platform.OS checks. Nothing to fix on main agent's side for this iteration.",
+  "rca_of_issue": "N/A — net-new feature validation; no bugs reproduced."
+}
