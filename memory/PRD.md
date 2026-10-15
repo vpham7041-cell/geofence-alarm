@@ -33,6 +33,13 @@ Dark tactical/HUD Expo alarm app. Alarms fire at a scheduled time; a geofence co
 - app/light-ring.tsx: full-screen "TURN THE LIGHTS ON" with vibration + looping bundled tone (assets/sounds/alarm.wav via ringtone.playDefault()); auto-closes when lights come back on / window ends; no manual dismiss.
 - LIMITATION (user-agreed): foreground-only. Background/screen-off needs an Android foreground service in a native build (to be added later). iOS has no light sensor.
 
+## Morning = light-gated alarm clock (June 2026, redesigned)
+- /morning is now a LIST of morning alarms. Each MorningAlarm = { label, start/end window, repeatDays, enabled }. Stored K_MORNING_ALARMS.
+- During an enabled alarm's window, the room must stay lit; if ambient lux < morningConfig.thresholdLux (K_MORNING_CFG, calibratable), the alarm rings (/light-ring?id=) until lux>=threshold or window ends. Re-arms each time it goes dark.
+- /morning-alarm-editor: window FROM/TO + repeat days + label + delete. /morning-settings is now LIGHT CALIBRATION (threshold slider + live lux + SET FROM CURRENT + sim diagnostics).
+- Context: morningAlarms CRUD + morningConfig + lightAlertId + mockLux. Foreground-only (background = native foreground service, later). Android-only sensor.
+- FIXED crash: addMorningAlarm referenced addLog before initialization (TDZ) -> "Uncaught Error: Cannot access addLog". Removed the early reference.
+
 ## Recent changes
 - Stay-in-zone (containment) alarm: new ALARM TYPE. Has a time WINDOW (start→end). Rings whenever you LEAVE the geofence during the window; auto-silences on re-entry; re-arms each breach. Rings immediately if outside when the window starts. Lockable (auto-unlocks when window ends). Repeats on chosen days. Foreground monitor in AlarmContext (2s tick); full background detection needs a native build.
   - Files: src/utils/containment.ts, AlarmContext.tsx (monitor + containmentAlertId), alarm-editor.tsx (ALARM TYPE + window pickers), ring.tsx (ZONE BREACH mode), AlarmCard.tsx (window label + STAY IN ZONE badge).

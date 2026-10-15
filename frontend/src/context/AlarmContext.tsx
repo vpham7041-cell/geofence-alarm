@@ -15,15 +15,16 @@ import { router } from "expo-router";
 import { storage } from "@/src/utils/storage";
 import { nativeAlarm } from "@/src/utils/nativeAlarm";
 import { haversine, Coord } from "@/src/utils/geo";
-import { isWindowActive, isRuleWindowActive, MorningLightRule, DEFAULT_MORNING_LIGHT } from "@/src/utils/containment";
-import { subscribeLux, isLightSensorAvailable, DARK_LUX } from "@/src/utils/lightSensor";
+import { isWindowActive, isMorningWindowActive, MorningAlarm, MorningConfig, DEFAULT_MORNING_CONFIG } from "@/src/utils/containment";
+import { subscribeLux, isLightSensorAvailable } from "@/src/utils/lightSensor";
 import { Alarm, LogEvent, LogType, Zone } from "@/src/types";
 
 const K_ALARMS = "am.alarms";
 const K_ZONES = "am.zones";
 const K_LOGS = "am.logs";
 const K_PERSIST = "am.persistentStatus";
-const K_MORNING = "am.morningLight";
+const K_MORNING_ALARMS = "am.morningAlarms";
+const K_MORNING_CFG = "am.morningConfig";
 
 // expo-notifications is intentionally NOT statically imported. On Android inside
 // Expo Go (SDK 53+) the module logs a prominent "push notifications removed from
@@ -71,12 +72,17 @@ interface AlarmContextValue {
   currentPosition: Coord | null;
   mockPosition: Coord | null;
   containmentAlertId: string | null;
-  // Morning light-dismiss
-  morningLight: MorningLightRule;
-  setMorningLight: (patch: Partial<MorningLightRule>) => void;
+  // Morning light alarms (a list of windowed, light-gated alarms)
+  morningAlarms: MorningAlarm[];
+  addMorningAlarm: (a: Omit<MorningAlarm, "id" | "createdAt">) => Promise<void>;
+  updateMorningAlarm: (id: string, patch: Partial<MorningAlarm>) => Promise<void>;
+  deleteMorningAlarm: (id: string) => Promise<void>;
+  toggleMorningAlarm: (id: string, enabled: boolean) => Promise<void>;
+  morningConfig: MorningConfig;
+  setMorningConfig: (patch: Partial<MorningConfig>) => void;
   lightLux: number | null;
   lightSensorAvailable: boolean;
-  lightAlertActive: boolean;
+  lightAlertId: string | null;
   mockLux: number | null;
   setMockLux: (lux: number | null) => void;
   permission: Location.PermissionStatus | "undetermined";
@@ -119,10 +125,11 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   const [currentPosition, setCurrentPosition] = useState<Coord | null>(null);
   const [mockPosition, setMockPositionState] = useState<Coord | null>(null);
   const [containmentAlertId, setContainmentAlertId] = useState<string | null>(null);
-  const [morningLight, setMorningLightState] = useState<MorningLightRule>(DEFAULT_MORNING_LIGHT);
+  const [morningAlarms, setMorningAlarms] = useState<MorningAlarm[]>([]);
+  const [morningConfig, setMorningConfigState] = useState<MorningConfig>(DEFAULT_MORNING_CONFIG);
   const [lightLux, setLightLux] = useState<number | null>(null);
   const [lightSensorAvailable, setLightSensorAvailable] = useState(false);
-  const [lightAlertActive, setLightAlertActive] = useState(false);
+  const [lightAlertId, setLightAlertId] = useState<string | null>(null);
   const [mockLux, setMockLuxState] = useState<number | null>(null);
   const [permission, setPermission] = useState<
     Location.PermissionStatus | "undetermined"
@@ -139,37 +146,80 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   const effectivePositionRef = useRef<Coord | null>(null);
   const containmentAlertRef = useRef<string | null>(null);
   const containmentWatchRef = useRef<boolean>(false);
-  const morningLightRef = useRef<MorningLightRule>(DEFAULT_MORNING_LIGHT);
-  morningLightRef.current = morningLight;
+  const morningLightRef = useRef<MorningAlarm[]>([]);
+  morningLightRef.current = morningAlarms;
+  const morningConfigRef = useRef<MorningConfig>(DEFAULT_MORNING_CONFIG);
+  morningConfigRef.current = morningConfig;
   const luxRef = useRef<number | null>(null);
   const mockLuxRef = useRef<number | null>(null);
   mockLuxRef.current = mockLux;
-  const lightAlertRef = useRef(false);
+  const lightAlertRef = useRef<string | null>(null);
 
   useEffect(() => {
     (async () => {
-      const [a, z, l, p, ml] = await Promise.all([
+      const [a, z, l, p, ma, mc] = await Promise.all([
         storage.getItem<Alarm[]>(K_ALARMS, []),
         storage.getItem<Zone[]>(K_ZONES, []),
         storage.getItem<LogEvent[]>(K_LOGS, []),
         storage.getItem<boolean>(K_PERSIST, true),
-        storage.getItem<MorningLightRule>(K_MORNING, DEFAULT_MORNING_LIGHT),
+        storage.getItem<MorningAlarm[]>(K_MORNING_ALARMS, []),
+        storage.getItem<MorningConfig>(K_MORNING_CFG, DEFAULT_MORNING_CONFIG),
       ]);
       setAlarms((a as Alarm[]) ?? []);
       setZones((z as Zone[]) ?? []);
       setLogs((l as LogEvent[]) ?? []);
       setPersistentStatusState(p === null ? true : (p as boolean));
-      setMorningLightState({ ...DEFAULT_MORNING_LIGHT, ...((ml as MorningLightRule) ?? {}) });
+      setMorningAlarms((ma as MorningAlarm[]) ?? []);
+      setMorningConfigState({ ...DEFAULT_MORNING_CONFIG, ...((mc as MorningConfig) ?? {}) });
       setLoading(false);
     })();
     isLightSensorAvailable().then(setLightSensorAvailable);
   }, []);
 
-  const setMorningLight = useCallback((patch: Partial<MorningLightRule>) => {
-    setMorningLightState((prev) => {
+  const persistMorning = useCallback((next: MorningAlarm[]) => {
+    morningLightRef.current = next;
+    setMorningAlarms(next);
+    storage.setItem(K_MORNING_ALARMS, next);
+  }, []);
+
+  const addMorningAlarm = useCallback<AlarmContextValue["addMorningAlarm"]>(
+    async (a) => {
+      const item: MorningAlarm = { ...a, id: uid(), createdAt: Date.now() };
+      persistMorning([...morningLightRef.current, item]);
+    },
+    [persistMorning],
+  );
+
+  const updateMorningAlarm = useCallback<AlarmContextValue["updateMorningAlarm"]>(
+    async (id, patch) => {
+      persistMorning(morningLightRef.current.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+    },
+    [persistMorning],
+  );
+
+  const deleteMorningAlarm = useCallback<AlarmContextValue["deleteMorningAlarm"]>(
+    async (id) => {
+      persistMorning(morningLightRef.current.filter((m) => m.id !== id));
+      if (lightAlertRef.current === id) {
+        lightAlertRef.current = null;
+        setLightAlertId(null);
+      }
+    },
+    [persistMorning],
+  );
+
+  const toggleMorningAlarm = useCallback<AlarmContextValue["toggleMorningAlarm"]>(
+    async (id, enabled) => {
+      persistMorning(morningLightRef.current.map((m) => (m.id === id ? { ...m, enabled } : m)));
+    },
+    [persistMorning],
+  );
+
+  const setMorningConfig = useCallback((patch: Partial<MorningConfig>) => {
+    setMorningConfigState((prev) => {
       const next = { ...prev, ...patch };
-      morningLightRef.current = next;
-      storage.setItem(K_MORNING, next);
+      morningConfigRef.current = next;
+      storage.setItem(K_MORNING_CFG, next);
       return next;
     });
   }, []);
@@ -606,11 +656,12 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, addLog]);
 
-  // ---- morning light-dismiss ----
-  // Subscribe to the ambient light sensor while the rule is enabled (also powers
-  // the live lux readout in Morning Settings). Foreground-only for now.
+  // ---- morning light alarms ----
+  // Subscribe to the ambient light sensor while any morning alarm is enabled
+  // (also powers the live lux readout). Foreground-only for now.
   useEffect(() => {
-    if (!morningLight.enabled) {
+    const anyEnabled = morningAlarms.some((m) => m.enabled);
+    if (!anyEnabled) {
       luxRef.current = null;
       setLightLux(null);
       return;
@@ -620,35 +671,41 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       setLightLux(lx);
     }, 1000);
     return unsub;
-  }, [morningLight.enabled]);
+  }, [morningAlarms]);
 
-  // Monitor: during the window, if the room is dark (lux < DARK_LUX) ring the
-  // morning alarm until the lights come back on. Re-arms every time it goes dark.
+  // Monitor: for each enabled morning alarm whose window is active, if the room
+  // is darker than the calibrated threshold, ring until the lights come back on.
   useEffect(() => {
     if (loading) return;
     const tick = () => {
-      const r = morningLightRef.current;
-      const active = r.enabled && isRuleWindowActive(r, new Date());
-      if (!active) {
-        if (lightAlertRef.current) {
-          lightAlertRef.current = false;
-          setLightAlertActive(false);
+      const now = new Date();
+      const threshold = morningConfigRef.current.thresholdLux;
+      const active = morningLightRef.current.filter(
+        (m) => m.enabled && isMorningWindowActive(m, now),
+      );
+      const lux = mockLuxRef.current ?? luxRef.current;
+      // currently-ringing alarm still in a dark window?
+      if (lightAlertRef.current) {
+        const cur = active.find((m) => m.id === lightAlertRef.current);
+        if (!cur || lux === null || lux >= threshold) {
+          const prev = lightAlertRef.current;
+          lightAlertRef.current = null;
+          setLightAlertId(null);
+          const reason = lux !== null && lux >= threshold ? `LIGHTS ON (${Math.round(lux)} LUX)` : "WINDOW ENDED";
+          addLog("ENTRY", `${reason} — MORNING ALARM SILENCED`);
+          void prev;
         }
         return;
       }
-      const lux = mockLuxRef.current ?? luxRef.current;
       if (lux === null || lux === undefined) return; // no reading yet
-      if (lux < DARK_LUX) {
-        if (!lightAlertRef.current) {
-          lightAlertRef.current = true;
-          setLightAlertActive(true);
-          addLog("EXIT", `LIGHTS OFF (${Math.round(lux)} LUX) — MORNING ALARM`);
-          router.push("/light-ring");
+      if (lux < threshold) {
+        const target = active[0];
+        if (target) {
+          lightAlertRef.current = target.id;
+          setLightAlertId(target.id);
+          addLog("EXIT", `LIGHTS OFF (${Math.round(lux)} LUX) — ${target.label ? target.label.toUpperCase() : "MORNING ALARM"}`);
+          router.push({ pathname: "/light-ring", params: { id: target.id } });
         }
-      } else if (lightAlertRef.current) {
-        lightAlertRef.current = false;
-        setLightAlertActive(false);
-        addLog("ENTRY", `LIGHTS ON (${Math.round(lux)} LUX) — ALARM SILENCED`);
       }
     };
     tick();
@@ -674,11 +731,16 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       currentPosition,
       mockPosition,
       containmentAlertId,
-      morningLight,
-      setMorningLight,
+      morningAlarms,
+      addMorningAlarm,
+      updateMorningAlarm,
+      deleteMorningAlarm,
+      toggleMorningAlarm,
+      morningConfig,
+      setMorningConfig,
       lightLux: mockLux ?? lightLux,
       lightSensorAvailable,
-      lightAlertActive,
+      lightAlertId,
       mockLux,
       setMockLux,
       permission,
@@ -711,12 +773,17 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       currentPosition,
       mockPosition,
       containmentAlertId,
-      morningLight,
-      setMorningLight,
+      morningAlarms,
+      addMorningAlarm,
+      updateMorningAlarm,
+      deleteMorningAlarm,
+      toggleMorningAlarm,
+      morningConfig,
+      setMorningConfig,
       lightLux,
       mockLux,
       lightSensorAvailable,
-      lightAlertActive,
+      lightAlertId,
       setMockLux,
       permission,
       canAskAgain,

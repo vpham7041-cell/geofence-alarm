@@ -50,31 +50,40 @@ export function windowLabel(a: Alarm): string {
   return `${pad(a.hour)}:${pad(a.minute)}–${pad(a.endHour ?? a.hour)}:${pad(a.endMinute ?? a.minute)}`;
 }
 
-export interface MorningLightRule {
-  enabled: boolean;
+export interface MorningAlarm {
+  id: string;
+  label: string;
   startHour: number;
   startMinute: number;
   endHour: number;
   endMinute: number;
+  repeatDays: number[]; // 0=Sun..6=Sat, empty = every day
+  enabled: boolean;
+  createdAt: number;
 }
 
-export const DEFAULT_MORNING_LIGHT: MorningLightRule = {
-  enabled: false,
-  startHour: 6,
-  startMinute: 30,
-  endHour: 7,
-  endMinute: 30,
-};
+export interface MorningConfig {
+  // Minimum illuminance (lux) for the room to count as "lights on".
+  thresholdLux: number;
+}
 
-/** Is `now` inside the morning rule's daily [start,end) window? */
-export function isRuleWindowActive(r: MorningLightRule, now: Date = new Date()): boolean {
-  const s = r.startHour * 60 + r.startMinute;
-  const e = r.endHour * 60 + r.endMinute;
+export const DEFAULT_MORNING_CONFIG: MorningConfig = { thresholdLux: 15 };
+
+function amActiveDay(a: MorningAlarm, date: Date): boolean {
+  if (!a.repeatDays || a.repeatDays.length === 0) return true;
+  return a.repeatDays.includes(date.getDay());
+}
+
+/** Is `now` inside this morning alarm's [start,end) window on an active day? */
+export function isMorningWindowActive(a: MorningAlarm, now: Date = new Date()): boolean {
+  const s = a.startHour * 60 + a.startMinute;
+  const e = a.endHour * 60 + a.endMinute;
   if (e <= s) return false;
+  if (!amActiveDay(a, now)) return false;
   const cur = now.getHours() * 60 + now.getMinutes();
   return cur >= s && cur < e;
 }
 
-export function ruleWindowLabel(r: MorningLightRule): string {
-  return `${pad(r.startHour)}:${pad(r.startMinute)}–${pad(r.endHour)}:${pad(r.endMinute)}`;
+export function morningWindowLabel(a: MorningAlarm): string {
+  return `${pad(a.startHour)}:${pad(a.startMinute)}–${pad(a.endHour)}:${pad(a.endMinute)}`;
 }

@@ -1,6 +1,6 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { StyleSheet, Vibration, View, Pressable } from "react-native";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withTiming, cancelAnimation } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -8,13 +8,17 @@ import { COLORS, FONT_SIZE, RADIUS, SPACING } from "@/src/theme/tokens";
 import { Display, Mono } from "@/src/components/ui";
 import { useAlarms } from "@/src/context/AlarmContext";
 import { ringtone } from "@/src/utils/ringtone";
-import { DARK_LUX } from "@/src/utils/lightSensor";
-
-const pad = (n: number) => `${n}`.padStart(2, "0");
+import { morningWindowLabel } from "@/src/utils/containment";
 
 export default function LightRing() {
   const insets = useSafeAreaInsets();
-  const { morningLight, lightLux, lightAlertActive, setMockLux, lightSensorAvailable } = useAlarms();
+  const params = useLocalSearchParams<{ id?: string }>();
+  const { morningAlarms, morningConfig, lightLux, lightAlertId, setMockLux, lightSensorAvailable } = useAlarms();
+
+  const alarm = useMemo(
+    () => morningAlarms.find((m) => m.id === (params.id ?? lightAlertId)),
+    [morningAlarms, params.id, lightAlertId],
+  );
 
   const flash = useSharedValue(0);
   const armedRef = useRef(false);
@@ -33,9 +37,9 @@ export default function LightRing() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Auto-close when the monitor clears the alert (lights back on or window ended).
+  // Auto-close when the monitor clears the alert (lights on or window ended).
   useEffect(() => {
-    if (lightAlertActive) {
+    if (lightAlertId) {
       armedRef.current = true;
       return;
     }
@@ -45,7 +49,7 @@ export default function LightRing() {
       router.dismissAll?.();
       router.replace("/");
     }
-  }, [lightAlertActive]);
+  }, [lightAlertId]);
 
   const borderStyle = useAnimatedStyle(() => ({ opacity: 0.4 + flash.value * 0.6 }));
 
@@ -63,8 +67,13 @@ export default function LightRing() {
         <Display size={FONT_SIZE["3xl"]} weight="bold" color={COLORS.onSurface} style={{ marginTop: SPACING.lg, textAlign: "center", letterSpacing: 1 }}>
           TURN THE LIGHTS ON
         </Display>
+        {!!alarm?.label && (
+          <Display size={FONT_SIZE.lg} weight="semi" color={COLORS.brand} style={{ marginTop: SPACING.xs }}>
+            {alarm.label.toUpperCase()}
+          </Display>
+        )}
         <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary} style={{ marginTop: SPACING.sm, textAlign: "center" }}>
-          MORNING WINDOW {pad(morningLight.startHour)}:{pad(morningLight.startMinute)}–{pad(morningLight.endHour)}:{pad(morningLight.endMinute)}
+          {alarm ? `WINDOW ${morningWindowLabel(alarm)}` : "MORNING ALARM"}
         </Mono>
 
         <View style={styles.luxPanel}>
@@ -74,7 +83,7 @@ export default function LightRing() {
               {lightLux === null ? "--" : `${Math.round(lightLux)}`} LUX
             </Display>
           </View>
-          <Mono size={10} color={COLORS.onSurfaceSecondary}>NEED ≥ {DARK_LUX}</Mono>
+          <Mono size={10} color={COLORS.onSurfaceSecondary}>NEED ≥ {morningConfig.thresholdLux}</Mono>
         </View>
 
         <Mono size={FONT_SIZE.sm} color={COLORS.error} style={{ marginTop: SPACING.xl, textAlign: "center" }}>
