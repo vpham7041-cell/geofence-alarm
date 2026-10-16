@@ -72,6 +72,7 @@ function MorningRow({ alarm, ringing, onToggle }: { alarm: MorningAlarm; ringing
         <Switch
           testID={`morning-toggle-${alarm.id}`}
           value={alarm.enabled}
+          disabled={alarm.locked}
           onValueChange={onToggle}
           trackColor={{ false: COLORS.surfaceTertiary, true: COLORS.brandTertiary }}
           thumbColor={alarm.enabled ? COLORS.brand : COLORS.onSurfaceSecondary}
@@ -87,9 +88,17 @@ function MorningRow({ alarm, ringing, onToggle }: { alarm: MorningAlarm; ringing
           ))}
           {alarm.repeatDays.length === 0 && <Mono size={10} color={COLORS.onSurfaceSecondary}>EVERY DAY</Mono>}
         </View>
-        <View style={styles.badge}>
-          <MaterialCommunityIcons name="lightbulb-on" size={12} color={COLORS.warning} />
-          <Mono size={10} color={COLORS.warning} weight="bold">KEEP LIT</Mono>
+        <View style={styles.rowGap}>
+          {alarm.locked && (
+            <View style={[styles.badge, { borderColor: COLORS.error }]}>
+              <MaterialCommunityIcons name="lock" size={12} color={COLORS.error} />
+              <Mono size={10} color={COLORS.error} weight="bold">LOCKED</Mono>
+            </View>
+          )}
+          <View style={styles.badge}>
+            <MaterialCommunityIcons name="lightbulb-on" size={12} color={COLORS.warning} />
+            <Mono size={10} color={COLORS.warning} weight="bold">KEEP LIT</Mono>
+          </View>
         </View>
       </View>
     </Pressable>
@@ -105,6 +114,7 @@ const styles = StyleSheet.create({
   cardTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   metaRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: SPACING.xs },
   daysRow: { flexDirection: "row", gap: SPACING.sm },
+  rowGap: { flexDirection: "row", alignItems: "center", gap: SPACING.sm },
   badge: { flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderColor: COLORS.warning, borderRadius: RADIUS.sm, paddingHorizontal: SPACING.sm, paddingVertical: 2 },
   fab: { position: "absolute", right: SPACING.lg, width: 56, height: 56, borderRadius: 28, backgroundColor: COLORS.brand, alignItems: "center", justifyContent: "center", shadowColor: COLORS.brand, shadowOpacity: 0.4, shadowRadius: 8, elevation: 6 },
 });

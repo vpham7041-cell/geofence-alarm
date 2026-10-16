@@ -25,7 +25,8 @@ export default function LightRing() {
 
   useEffect(() => {
     ringtone.forceMaxVolume();
-    ringtone.playDefault();
+    if (alarm?.customSoundUri) ringtone.play(alarm.customSoundUri);
+    else ringtone.playDefault();
     Vibration.vibrate([0, 600, 400, 600], true);
     flash.value = withRepeat(withTiming(1, { duration: 550 }), -1, true);
     return () => {

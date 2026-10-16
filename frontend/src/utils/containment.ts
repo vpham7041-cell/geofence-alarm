@@ -59,6 +59,14 @@ export interface MorningAlarm {
   endMinute: number;
   repeatDays: number[]; // 0=Sun..6=Sat, empty = every day
   enabled: boolean;
+  // Custom alarm sound picked from device storage (persisted file:// / content:// URI)
+  customSoundUri?: string;
+  customSoundName?: string;
+  // Anti-cheat commitment lock. While engaged the alarm can't be disabled,
+  // deleted, edited, or shortened. Releases automatically at lockUntil.
+  locked?: boolean;
+  lockLeadMinutes?: number; // chosen lock duration in minutes (60..720)
+  lockUntil?: number; // absolute epoch ms when the lock auto-releases
   createdAt: number;
 }
 
