@@ -17,6 +17,7 @@ import { nativeAlarm } from "@/src/utils/nativeAlarm";
 import { haversine, Coord } from "@/src/utils/geo";
 import { isWindowActive, isMorningWindowActive, MorningAlarm, MorningConfig, DEFAULT_MORNING_CONFIG } from "@/src/utils/containment";
 import { subscribeLux, isLightSensorAvailable } from "@/src/utils/lightSensor";
+import LightMonitor from "@/modules/light-monitor";
 import { Alarm, LogEvent, LogType, Zone } from "@/src/types";
 
 const K_ALARMS = "am.alarms";
@@ -55,6 +56,16 @@ if (Notifications) {
 const uid = () =>
   `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 const pad = (n: number) => `${n}`.padStart(2, "0");
+
+// Native background light-monitor (Android dev/production build only). When
+// available, the foreground service owns the ringing so it works with the app
+// backgrounded or closed; the in-app JS monitor becomes the preview-only path.
+let NATIVE_LIGHT = false;
+try {
+  NATIVE_LIGHT = !!LightMonitor?.isAvailable?.();
+} catch {
+  NATIVE_LIGHT = false;
+}
 
 function nextOccurrence(hour: number, minute: number): Date {
   const now = new Date();
@@ -705,8 +716,9 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
 
   // Monitor: for each enabled morning alarm whose window is active, if the room
   // is darker than the calibrated threshold, ring until the lights come back on.
+  // Skipped on native builds — the foreground service owns the ringing there.
   useEffect(() => {
-    if (loading) return;
+    if (loading || NATIVE_LIGHT) return;
     const tick = () => {
       const now = new Date();
       const threshold = morningConfigRef.current.thresholdLux;
@@ -743,6 +755,32 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(iv);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, addLog]);
+
+  // Sync the native background light-monitor whenever the morning alarms or the
+  // calibration change. The foreground service keeps watching even when the app
+  // is backgrounded or swiped closed (Android native build only).
+  useEffect(() => {
+    if (loading || !NATIVE_LIGHT) return;
+    const enabled = morningAlarms.filter((m) => m.enabled);
+    if (enabled.length === 0) {
+      LightMonitor.stopMonitoring().catch(() => {});
+      return;
+    }
+    LightMonitor.startMonitoring({
+      thresholdLux: morningConfig.thresholdLux,
+      wakeToSample: morningConfig.wakeToSample,
+      alarms: enabled.map((m) => ({
+        id: m.id,
+        label: m.label,
+        startHour: m.startHour,
+        startMinute: m.startMinute,
+        endHour: m.endHour,
+        endMinute: m.endMinute,
+        repeatDays: m.repeatDays,
+        soundUri: m.customSoundUri,
+      })),
+    }).catch(() => {});
+  }, [loading, morningAlarms, morningConfig]);
 
   // Always-on operational notification — shown even when NO alarm is enabled,
   // so the app keeps a persistent footprint and alarms trigger reliably.

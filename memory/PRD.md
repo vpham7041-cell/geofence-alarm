@@ -51,3 +51,10 @@ Dark tactical/HUD Expo alarm app. Alarms fire at a scheduled time; a geofence co
 ## Sound paths
 - Preview (Expo Go / web / test ring): expo-audio plays customSoundUri in-app (ring.tsx). Needs media volume up; silent-mode now bypassed.
 - Native build: react-native-alarm-scheduler plays android.soundUri (set in nativeAlarm.ts). Requires a fresh deployed build.
+
+## Update — Morning alarms: custom sound, commitment lock, background monitoring
+- Morning alarm editor now supports CUSTOM SOUND (expo-document-picker via pickCustomSound; played by light-ring and native service) and a COMMITMENT LOCK (timer-based, mirrors geofence: frozen fields, red LOCKED badge, disabled toggle, live countdown, EXTEND-only; auto-releases at lockUntil via the existing lock tick in AlarmContext).
+- Background/closed monitoring: new local Expo native module `frontend/modules/light-monitor` (Android only). LightMonitorService is a FOREGROUND_SERVICE (specialUse) that watches the ambient light sensor, holds a partial CPU wake lock, START_STICKY, BootReceiver restarts after reboot. When lux < threshold during an active window it plays sound (user soundUri or default alarm), vibrates, and launches full-screen LightAlarmActivity (showWhenLocked/turnScreenOn, no manual dismiss, auto-finishes when lit). Option B "wake to sample": when screen off during a window it periodically acquires a SCREEN_BRIGHT wake lock so the sensor can read (toggle on /morning-settings = wakeToSample, default on).
+- AlarmContext syncs config to the native module (startMonitoring/stopMonitoring) on morningAlarms/morningConfig change; when NATIVE_LIGHT is available the JS in-app monitor is skipped (native owns ringing). Web/Expo Go use the JS monitor + diagnostic FORCE DARK/LIT.
+- CAVEAT: on most phones the ambient light sensor stops reporting when the screen is OFF; wake-to-sample mitigates but background detection is best-effort. Native module ONLY works on an installed Android build, not Expo Go/web preview.
+- Verified: testing agent iteration_11 — all morning frontend flows pass, geofence regression intact. Native background behavior pending real-device QA on an Android build.

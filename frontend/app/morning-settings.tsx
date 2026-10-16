@@ -1,5 +1,5 @@
 import React from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import Slider from "@react-native-community/slider";
 import * as Haptics from "expo-haptics";
@@ -82,6 +82,29 @@ export default function MorningSettings() {
               <Mono size={10} color={COLORS.info} weight="bold">SET THRESHOLD FROM CURRENT LIGHT</Mono>
             </Pressable>
           )}
+        </View>
+
+        {/* background behaviour */}
+        <View style={styles.panel}>
+          <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>BACKGROUND MONITORING</Mono>
+          <View style={styles.rowBetween}>
+            <View style={{ flex: 1, marginRight: SPACING.md }}>
+              <Mono size={FONT_SIZE.sm} color={COLORS.onSurface} weight="bold">WAKE SCREEN TO SAMPLE</Mono>
+              <Mono size={10} color={COLORS.onSurfaceSecondary}>
+                {"// WHILE CLOSED, BRIEFLY LIGHT THE SCREEN SO THE SENSOR CAN READ WHEN THE PHONE SCREEN IS OFF. USES MORE BATTERY."}
+              </Mono>
+            </View>
+            <Switch
+              testID="wake-to-sample"
+              value={morningConfig.wakeToSample}
+              onValueChange={(v) => { Haptics.selectionAsync().catch(() => {}); setMorningConfig({ wakeToSample: v }); }}
+              trackColor={{ false: COLORS.surfaceTertiary, true: COLORS.brandTertiary }}
+              thumbColor={morningConfig.wakeToSample ? COLORS.brand : COLORS.onSurfaceSecondary}
+            />
+          </View>
+          <Mono size={10} color={COLORS.warning}>
+            {"⚠ BACKGROUND MONITORING RUNS ONLY ON AN INSTALLED ANDROID BUILD, NOT IN PREVIEW/EXPO GO."}
+          </Mono>
         </View>
 
         {/* diagnostics */}

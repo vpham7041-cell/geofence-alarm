@@ -73,9 +73,12 @@ export interface MorningAlarm {
 export interface MorningConfig {
   // Minimum illuminance (lux) for the room to count as "lights on".
   thresholdLux: number;
+  // When the app is in the background and the screen is off, briefly light the
+  // screen periodically so the ambient sensor can still take a reading.
+  wakeToSample: boolean;
 }
 
-export const DEFAULT_MORNING_CONFIG: MorningConfig = { thresholdLux: 15 };
+export const DEFAULT_MORNING_CONFIG: MorningConfig = { thresholdLux: 15, wakeToSample: true };
 
 function amActiveDay(a: MorningAlarm, date: Date): boolean {
   if (!a.repeatDays || a.repeatDays.length === 0) return true;

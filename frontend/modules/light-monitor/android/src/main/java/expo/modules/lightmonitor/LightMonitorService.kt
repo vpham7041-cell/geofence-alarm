@@ -1,0 +1,380 @@
+package expo.modules.lightmonitor
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import androidx.core.app.NotificationCompat
+import org.json.JSONObject
+import java.util.Calendar
+
+data class LightAlarm(
+  val id: String,
+  val label: String,
+  val startMin: Int,
+  val endMin: Int,
+  val repeatDays: List<Int>,
+  val soundUri: String?
+)
+
+class LightMonitorService : Service(), SensorEventListener {
+
+  companion object {
+    const val ACTION_START = "expo.modules.lightmonitor.START"
+    const val ACTION_STOP = "expo.modules.lightmonitor.STOP"
+    const val EXTRA_CONFIG = "config"
+
+    private const val CHANNEL_ID = "light-monitor"
+    private const val NOTIF_ID = 7731
+    private const val PREFS = "light_monitor_prefs"
+    private const val KEY_CONFIG = "config_json"
+
+    // Shared state read by LightAlarmActivity.
+    @Volatile var latestLux: Float = -1f
+    @Volatile var thresholdLux: Float = 15f
+    @Volatile var ringing: Boolean = false
+    @Volatile var ringingLabel: String = ""
+    // Activity registers this so it can auto-finish the moment the alarm stops.
+    @Volatile var onAlarmStopped: (() -> Unit)? = null
+
+    fun savedConfig(ctx: Context): String? =
+      ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_CONFIG, null)
+  }
+
+  private var sensorManager: SensorManager? = null
+  private var lightSensor: Sensor? = null
+  private val handler = Handler(Looper.getMainLooper())
+  private var cpuWakeLock: PowerManager.WakeLock? = null
+  private var screenWakeLock: PowerManager.WakeLock? = null
+  private var mediaPlayer: MediaPlayer? = null
+  private var vibrator: Vibrator? = null
+
+  private var alarms: List<LightAlarm> = emptyList()
+  private var wakeToSample: Boolean = false
+  private var currentAlarmId: String? = null
+  private var lastSampleWake: Long = 0L
+
+  private val loop = object : Runnable {
+    override fun run() {
+      try {
+        evaluate()
+      } catch (_: Throwable) {
+      }
+      handler.postDelayed(this, 2000)
+    }
+  }
+
+  override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onCreate() {
+    super.onCreate()
+    sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+    lightSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LIGHT)
+    vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+    } else {
+      @Suppress("DEPRECATION")
+      getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+    }
+  }
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    when (intent?.action) {
+      ACTION_STOP -> {
+        stopAlarm()
+        stopSelf()
+        return START_NOT_STICKY
+      }
+      else -> {
+        val cfg = intent?.getStringExtra(EXTRA_CONFIG) ?: savedConfig(this)
+        if (cfg != null) {
+          persist(cfg)
+          parseConfig(cfg)
+        }
+        startForegroundSafely()
+        acquireCpuLock()
+        lightSensor?.let {
+          sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
+        }
+        handler.removeCallbacks(loop)
+        handler.post(loop)
+      }
+    }
+    return START_STICKY
+  }
+
+  private fun persist(cfg: String) {
+    getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_CONFIG, cfg).apply()
+  }
+
+  private fun parseConfig(cfg: String) {
+    try {
+      val root = JSONObject(cfg)
+      thresholdLux = root.optDouble("thresholdLux", 15.0).toFloat()
+      wakeToSample = root.optBoolean("wakeToSample", false)
+      val arr = root.optJSONArray("alarms")
+      val list = ArrayList<LightAlarm>()
+      if (arr != null) {
+        for (i in 0 until arr.length()) {
+          val a = arr.getJSONObject(i)
+          val days = ArrayList<Int>()
+          a.optJSONArray("repeatDays")?.let { d ->
+            for (j in 0 until d.length()) days.add(d.getInt(j))
+          }
+          list.add(
+            LightAlarm(
+              id = a.getString("id"),
+              label = a.optString("label", ""),
+              startMin = a.optInt("startHour") * 60 + a.optInt("startMinute"),
+              endMin = a.optInt("endHour") * 60 + a.optInt("endMinute"),
+              repeatDays = days,
+              soundUri = if (a.isNull("soundUri")) null else a.optString("soundUri", null)
+            )
+          )
+        }
+      }
+      alarms = list
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun activeAlarm(now: Calendar): LightAlarm? {
+    val dow = now.get(Calendar.DAY_OF_WEEK) - 1 // 0=Sun..6=Sat
+    val cur = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+    for (a in alarms) {
+      if (a.endMin <= a.startMin) continue
+      val dayOk = a.repeatDays.isEmpty() || a.repeatDays.contains(dow)
+      if (dayOk && cur >= a.startMin && cur < a.endMin) return a
+    }
+    return null
+  }
+
+  private fun evaluate() {
+    val now = Calendar.getInstance()
+    val active = activeAlarm(now)
+
+    // Option B: periodically light the screen so the sensor reports while dark.
+    if (wakeToSample && active != null && isScreenOff()) {
+      val t = System.currentTimeMillis()
+      if (t - lastSampleWake > 60_000L) {
+        lastSampleWake = t
+        acquireScreenWakeFor(5000)
+      }
+    }
+
+    if (ringing) {
+      val stillActive = active != null && active.id == currentAlarmId
+      val lit = latestLux >= 0f && latestLux >= thresholdLux
+      if (!stillActive || lit) stopAlarm()
+      return
+    }
+
+    if (active != null && latestLux >= 0f && latestLux < thresholdLux) {
+      startAlarm(active)
+    }
+  }
+
+  private fun startAlarm(a: LightAlarm) {
+    currentAlarmId = a.id
+    ringing = true
+    ringingLabel = a.label
+    playSound(a.soundUri)
+    startVibration()
+    val i = Intent(this, LightAlarmActivity::class.java).apply {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
+    try {
+      startActivity(i)
+    } catch (_: Throwable) {
+    }
+    updateNotification(true)
+  }
+
+  private fun stopAlarm() {
+    ringing = false
+    currentAlarmId = null
+    stopSound()
+    stopVibration()
+    onAlarmStopped?.invoke()
+    updateNotification(false)
+  }
+
+  private fun playSound(soundUri: String?) {
+    stopSound()
+    try {
+      val uri: Uri = if (!soundUri.isNullOrEmpty()) Uri.parse(soundUri)
+      else RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+      mediaPlayer = MediaPlayer().apply {
+        setAudioAttributes(
+          AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        )
+        setDataSource(this@LightMonitorService, uri)
+        isLooping = true
+        prepare()
+        start()
+      }
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun stopSound() {
+    try {
+      mediaPlayer?.stop()
+      mediaPlayer?.release()
+    } catch (_: Throwable) {
+    }
+    mediaPlayer = null
+  }
+
+  private fun startVibration() {
+    try {
+      val pattern = longArrayOf(0, 600, 400, 600)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+      } else {
+        @Suppress("DEPRECATION")
+        vibrator?.vibrate(pattern, 0)
+      }
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun stopVibration() {
+    try {
+      vibrator?.cancel()
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun isScreenOff(): Boolean {
+    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+    return !pm.isInteractive
+  }
+
+  @Suppress("DEPRECATION")
+  private fun acquireScreenWakeFor(ms: Long) {
+    try {
+      val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+      val wl = pm.newWakeLock(
+        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+        "lightmonitor:sample"
+      )
+      wl.acquire(ms)
+      screenWakeLock = wl
+      handler.postDelayed({
+        try {
+          if (wl.isHeld) wl.release()
+        } catch (_: Throwable) {
+        }
+      }, ms)
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun acquireCpuLock() {
+    if (cpuWakeLock?.isHeld == true) return
+    try {
+      val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+      cpuWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lightmonitor:cpu").apply {
+        setReferenceCounted(false)
+        acquire()
+      }
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun startForegroundSafely() {
+    createChannel()
+    val notif = buildNotification(false)
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+      } else {
+        startForeground(NOTIF_ID, notif)
+      }
+    } catch (_: Throwable) {
+      startForeground(NOTIF_ID, notif)
+    }
+  }
+
+  private fun updateNotification(alarm: Boolean) {
+    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    nm?.notify(NOTIF_ID, buildNotification(alarm))
+  }
+
+  private fun buildNotification(alarm: Boolean): Notification {
+    val title = if (alarm) "LIGHTS OFF — ALARM ACTIVE" else "Morning light monitor active"
+    val body = if (alarm) "Turn the lights on to stop the alarm"
+    else "Watching the room light during your alarm windows"
+    return NotificationCompat.Builder(this, CHANNEL_ID)
+      .setContentTitle(title)
+      .setContentText(body)
+      .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+      .setOngoing(true)
+      .setPriority(NotificationCompat.PRIORITY_LOW)
+      .build()
+  }
+
+  private fun createChannel() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+      val ch = NotificationChannel(
+        CHANNEL_ID,
+        "Light Monitor",
+        NotificationManager.IMPORTANCE_LOW
+      )
+      ch.setShowBadge(false)
+      nm.createNotificationChannel(ch)
+    }
+  }
+
+  override fun onSensorChanged(event: SensorEvent?) {
+    if (event?.sensor?.type == Sensor.TYPE_LIGHT) {
+      latestLux = event.values.firstOrNull() ?: latestLux
+    }
+  }
+
+  override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+  override fun onDestroy() {
+    super.onDestroy()
+    handler.removeCallbacks(loop)
+    stopAlarm()
+    try {
+      sensorManager?.unregisterListener(this)
+    } catch (_: Throwable) {
+    }
+    try {
+      if (cpuWakeLock?.isHeld == true) cpuWakeLock?.release()
+    } catch (_: Throwable) {
+    }
+    try {
+      if (screenWakeLock?.isHeld == true) screenWakeLock?.release()
+    } catch (_: Throwable) {
+    }
+  }
+}
