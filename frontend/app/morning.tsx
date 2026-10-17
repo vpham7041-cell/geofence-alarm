@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { router } from "expo-router";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -8,13 +8,19 @@ import { COLORS, FONT_SIZE, RADIUS, SPACING } from "@/src/theme/tokens";
 import SubHeader from "@/src/components/SubHeader";
 import { Display, Mono } from "@/src/components/ui";
 import { useAlarms } from "@/src/context/AlarmContext";
-import { MorningAlarm, morningWindowLabel } from "@/src/utils/containment";
+import { MorningAlarm, morningWindowLabel, isMorningLockActive } from "@/src/utils/containment";
 
 const DOW = ["S", "M", "T", "W", "T", "F", "S"];
 
 export default function MorningSection() {
   const insets = useSafeAreaInsets();
   const { morningAlarms, toggleMorningAlarm, lightAlertId } = useAlarms();
+  // Re-render periodically so the "locked while active" state stays current.
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const iv = setInterval(() => setTick((t) => t + 1), 15000);
+    return () => clearInterval(iv);
+  }, []);
 
   return (
     <View style={styles.container}>
@@ -42,7 +48,7 @@ export default function MorningSection() {
           </View>
         ) : (
           morningAlarms.map((m) => (
-            <MorningRow key={m.id} alarm={m} ringing={lightAlertId === m.id} onToggle={(v) => { Haptics.selectionAsync().catch(() => {}); toggleMorningAlarm(m.id, v); }} />
+            <MorningRow key={m.id} alarm={m} ringing={lightAlertId === m.id} lockActive={isMorningLockActive(m)} onToggle={(v) => { Haptics.selectionAsync().catch(() => {}); toggleMorningAlarm(m.id, v); }} />
           ))
         )}
       </ScrollView>
@@ -58,7 +64,7 @@ export default function MorningSection() {
   );
 }
 
-function MorningRow({ alarm, ringing, onToggle }: { alarm: MorningAlarm; ringing: boolean; onToggle: (v: boolean) => void }) {
+function MorningRow({ alarm, ringing, lockActive, onToggle }: { alarm: MorningAlarm; ringing: boolean; lockActive: boolean; onToggle: (v: boolean) => void }) {
   return (
     <Pressable
       testID={`morning-card-${alarm.id}`}
@@ -72,7 +78,7 @@ function MorningRow({ alarm, ringing, onToggle }: { alarm: MorningAlarm; ringing
         <Switch
           testID={`morning-toggle-${alarm.id}`}
           value={alarm.enabled}
-          disabled={alarm.locked}
+          disabled={lockActive}
           onValueChange={onToggle}
           trackColor={{ false: COLORS.surfaceTertiary, true: COLORS.brandTertiary }}
           thumbColor={alarm.enabled ? COLORS.brand : COLORS.onSurfaceSecondary}
@@ -89,12 +95,10 @@ function MorningRow({ alarm, ringing, onToggle }: { alarm: MorningAlarm; ringing
           {alarm.repeatDays.length === 0 && <Mono size={10} color={COLORS.onSurfaceSecondary}>EVERY DAY</Mono>}
         </View>
         <View style={styles.rowGap}>
-          {alarm.locked && (
-            <View style={[styles.badge, { borderColor: COLORS.error }]}>
-              <MaterialCommunityIcons name="lock" size={12} color={COLORS.error} />
-              <Mono size={10} color={COLORS.error} weight="bold">LOCKED</Mono>
-            </View>
-          )}
+          <View style={[styles.badge, { borderColor: lockActive ? COLORS.error : COLORS.border }]}>
+            <MaterialCommunityIcons name={lockActive ? "lock" : "lock-clock"} size={12} color={lockActive ? COLORS.error : COLORS.onSurfaceSecondary} />
+            <Mono size={10} color={lockActive ? COLORS.error : COLORS.onSurfaceSecondary} weight="bold">{lockActive ? "LOCKED" : "LOCKS IN WINDOW"}</Mono>
+          </View>
           <View style={styles.badge}>
             <MaterialCommunityIcons name="lightbulb-on" size={12} color={COLORS.warning} />
             <Mono size={10} color={COLORS.warning} weight="bold">KEEP LIT</Mono>

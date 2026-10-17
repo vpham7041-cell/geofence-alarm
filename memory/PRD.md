@@ -58,3 +58,9 @@ Dark tactical/HUD Expo alarm app. Alarms fire at a scheduled time; a geofence co
 - AlarmContext syncs config to the native module (startMonitoring/stopMonitoring) on morningAlarms/morningConfig change; when NATIVE_LIGHT is available the JS in-app monitor is skipped (native owns ringing). Web/Expo Go use the JS monitor + diagnostic FORCE DARK/LIT.
 - CAVEAT: on most phones the ambient light sensor stops reporting when the screen is OFF; wake-to-sample mitigates but background detection is best-effort. Native module ONLY works on an installed Android build, not Expo Go/web preview.
 - Verified: testing agent iteration_11 — all morning frontend flows pass, geofence regression intact. Native background behavior pending real-device QA on an Android build.
+
+## Update — Analog clock picker, always-on window lock, native max-volume
+- Time picker: new tactical ClockTimePicker (react-native-svg) analog clock with AM/PM, hour/minute modes, drag-to-set. Morning editor FROM/TO now open it. Fixed clock number wrapping.
+- Window lock is now AUTOMATIC for every enabled morning alarm (no opt-in toggle). While the window is active the enable/disable Switch greys out and the alarm can't be disabled/edited/deleted; frees up when the end time passes. isMorningLockActive = enabled && isMorningWindowActive. Removed the `locked` field + lock toggle UI.
+- Native (LightMonitorService): on alarm start and every monitor tick while ringing, STREAM_ALARM is pinned to max (maxAlarmVolume) so the volume-down buttons can't quiet the alarm — mirrors the geofence alarm behavior. Android-build-only.
+- Verified: testing agent iteration_13 — all 7 morning + geofence frontend flows pass. Native volume + background service remain device/build-only.

@@ -12,6 +12,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
@@ -67,6 +68,7 @@ class LightMonitorService : Service(), SensorEventListener {
   private var screenWakeLock: PowerManager.WakeLock? = null
   private var mediaPlayer: MediaPlayer? = null
   private var vibrator: Vibrator? = null
+  private var audioManager: AudioManager? = null
 
   private var alarms: List<LightAlarm> = emptyList()
   private var wakeToSample: Boolean = false
@@ -89,6 +91,7 @@ class LightMonitorService : Service(), SensorEventListener {
     super.onCreate()
     sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     lightSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LIGHT)
+    audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
     } else {
@@ -182,6 +185,9 @@ class LightMonitorService : Service(), SensorEventListener {
     }
 
     if (ringing) {
+      // Keep the alarm stream pinned at max so the volume buttons can't turn it
+      // down while the alarm is going off.
+      maxAlarmVolume()
       val stillActive = active != null && active.id == currentAlarmId
       val lit = latestLux >= 0f && latestLux >= thresholdLux
       if (!stillActive || lit) stopAlarm()
@@ -197,6 +203,7 @@ class LightMonitorService : Service(), SensorEventListener {
     currentAlarmId = a.id
     ringing = true
     ringingLabel = a.label
+    maxAlarmVolume()
     playSound(a.soundUri)
     startVibration()
     val i = Intent(this, LightAlarmActivity::class.java).apply {
@@ -265,6 +272,18 @@ class LightMonitorService : Service(), SensorEventListener {
   private fun stopVibration() {
     try {
       vibrator?.cancel()
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun maxAlarmVolume() {
+    try {
+      audioManager?.let {
+        val max = it.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+        if (it.getStreamVolume(AudioManager.STREAM_ALARM) < max) {
+          it.setStreamVolume(AudioManager.STREAM_ALARM, max, 0)
+        }
+      }
     } catch (_: Throwable) {
     }
   }

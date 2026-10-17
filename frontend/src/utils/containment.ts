@@ -62,11 +62,6 @@ export interface MorningAlarm {
   // Custom alarm sound picked from device storage (persisted file:// / content:// URI)
   customSoundUri?: string;
   customSoundName?: string;
-  // Anti-cheat commitment lock. While engaged the alarm can't be disabled,
-  // deleted, edited, or shortened. Releases automatically at lockUntil.
-  locked?: boolean;
-  lockLeadMinutes?: number; // chosen lock duration in minutes (60..720)
-  lockUntil?: number; // absolute epoch ms when the lock auto-releases
   createdAt: number;
 }
 
@@ -97,4 +92,18 @@ export function isMorningWindowActive(a: MorningAlarm, now: Date = new Date()): 
 
 export function morningWindowLabel(a: MorningAlarm): string {
   return `${pad(a.startHour)}:${pad(a.startMinute)}–${pad(a.endHour)}:${pad(a.endMinute)}`;
+}
+
+/** End timestamp of today's window (valid to use while the window is active). */
+export function morningWindowEnd(a: MorningAlarm, now: Date = new Date()): number {
+  const end = new Date(now);
+  end.setHours(a.endHour, a.endMinute, 0, 0);
+  return end.getTime();
+}
+
+/** The window lock is inherent to every enabled morning alarm: while its
+ *  window is running you can't disable, edit, or delete it — you must keep the
+ *  lights on and wait until the end time passes. */
+export function isMorningLockActive(a: MorningAlarm, now: Date = new Date()): boolean {
+  return a.enabled && isMorningWindowActive(a, now);
 }

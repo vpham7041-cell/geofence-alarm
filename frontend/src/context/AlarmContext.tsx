@@ -15,7 +15,7 @@ import { router } from "expo-router";
 import { storage } from "@/src/utils/storage";
 import { nativeAlarm } from "@/src/utils/nativeAlarm";
 import { haversine, Coord } from "@/src/utils/geo";
-import { isWindowActive, isMorningWindowActive, MorningAlarm, MorningConfig, DEFAULT_MORNING_CONFIG } from "@/src/utils/containment";
+import { isWindowActive, isMorningWindowActive, isMorningLockActive, MorningAlarm, MorningConfig, DEFAULT_MORNING_CONFIG } from "@/src/utils/containment";
 import { subscribeLux, isLightSensorAvailable } from "@/src/utils/lightSensor";
 import LightMonitor from "@/modules/light-monitor";
 import { Alarm, LogEvent, LogType, Zone } from "@/src/types";
@@ -206,15 +206,9 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       persistMorning(
         morningLightRef.current.map((m) => {
           if (m.id !== id) return m;
-          // Immutable once locked: force locked on, never allow shortening.
-          const safe = { ...patch };
-          if (m.locked) {
-            safe.locked = true;
-            safe.enabled = true;
-            safe.lockLeadMinutes = Math.max(m.lockLeadMinutes ?? 0, patch.lockLeadMinutes ?? 0);
-            safe.lockUntil = Math.max(m.lockUntil ?? 0, patch.lockUntil ?? 0);
-          }
-          return { ...m, ...safe };
+          // Frozen while the window is active — no edits get through.
+          if (isMorningLockActive(m)) return m;
+          return { ...m, ...patch };
         }),
       );
     },
@@ -224,7 +218,7 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   const deleteMorningAlarm = useCallback<AlarmContextValue["deleteMorningAlarm"]>(
     async (id) => {
       const m = morningLightRef.current.find((x) => x.id === id);
-      if (m?.locked) return; // locked alarms can't be deleted
+      if (m && isMorningLockActive(m)) return; // can't delete while window active
       persistMorning(morningLightRef.current.filter((x) => x.id !== id));
       if (lightAlertRef.current === id) {
         lightAlertRef.current = null;
@@ -237,7 +231,7 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   const toggleMorningAlarm = useCallback<AlarmContextValue["toggleMorningAlarm"]>(
     async (id, enabled) => {
       const m = morningLightRef.current.find((x) => x.id === id);
-      if (m?.locked && !enabled) return; // can't disable a locked alarm
+      if (m && !enabled && isMorningLockActive(m)) return; // can't disable while window active
       persistMorning(morningLightRef.current.map((x) => (x.id === id ? { ...x, enabled } : x)));
     },
     [persistMorning],
@@ -613,24 +607,11 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
         persistAlarms(next);
         addLog("DISARMED", "COMMITMENT LOCK TIMER EXPIRED — ALARM UNLOCKED");
       }
-      // morning alarm locks
-      let mChanged = false;
-      const mNext = morningLightRef.current.map((m) => {
-        if (m.locked && m.lockUntil && now >= m.lockUntil) {
-          mChanged = true;
-          return { ...m, locked: false, lockUntil: undefined };
-        }
-        return m;
-      });
-      if (mChanged) {
-        persistMorning(mNext);
-        addLog("DISARMED", "MORNING LOCK TIMER EXPIRED — ALARM UNLOCKED");
-      }
     };
     tick();
     const iv = setInterval(tick, 1000);
     return () => clearInterval(iv);
-  }, [loading, persistAlarms, persistMorning, addLog]);
+  }, [loading, persistAlarms, addLog]);
 
   // ---- containment ("stay-in-zone") monitor ----
   // While a containment window is active, keep location live and ring whenever
