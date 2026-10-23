@@ -1,0 +1,38 @@
+{
+  "summary": "Frontend-only test of the Morning alarm COMMITMENT LOCK (375x667 web preview, localStorage seeding of 'am.morningAlarms'). All requested flows PASS: lock toggle + hours (default 2) + slider 1..12; create with lock -> lockUntil = now + chosen hours persisted; /morning card shows LOCKED badge + countdown, toggle disabled and tapping it does not change enabled; reopening shows morning-timer-locked-banner, fields frozen (pointer-events none, greyed), delete hidden, lock switch disabled, save = 'EXTEND LOCK'; slider cannot go below remaining hours; extending to 12h updated lockUntil; label typed while locked NOT persisted; unlocked alarm editable/deletable/toggleable; expired lockUntil -> fully editable, lockUntil cleared on save; locking an existing alarm via edit works; window-active regression (morning-locked-banner, LOCKED save, toggle disabled, delete hidden) PASS; NFC DISMISSAL section present. Minor issues: pressing EXTEND LOCK without moving the slider still adds time (ceil rounding); KEEP LIT badge cut off on 375px cards; on web, tapping a card's switch also opens the editor.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "morning-alarm-editor EXTEND LOCK", "issue": "remainingH = ceil(remaining hours), so with 1.5h left the slider shows 2 and EXTEND LOCK without touching the slider sets lockUntil to now+2h (adds ~30 min, verified). Not a real bypass, but saving without changes should not add time. Reference: /app/frontend/app/morning-alarm-editor.tsx:61,87", "testID": "morning-save", "priority": "LOW"},
+      {"component": "Morning list card switch (web)", "issue": "On web, a click on the enabled (unlocked) morning-toggle-<id> also fires the parent card Pressable and opens /morning-alarm-editor (the toggle still applies). Probably pre-existing. Reference: /app/frontend/app/morning.tsx:70-86", "testID": "morning-toggle-<id>", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/morning list", "issues": ["At 375px width the metaRow (days + LOCKED badge + countdown + KEEP LIT) is too wide: the KEEP LIT badge overflows the card's right edge and gets cut off ('KEEP'). Let the row wrap (flexWrap) or put the badges on their own line. Reference: /app/frontend/app/morning.tsx:91-110"]},
+      {"screen": "/morning-alarm-editor", "issues": ["On web the lock Switch thumb shows teal when ON instead of the red thumbColor (RN-web uses activeThumbColor). Cosmetic only."]}
+    ],
+    "react_native_issues": [
+      {"component": "Frozen TextInput while locked", "issue": "The label TextInput only uses parent pointerEvents:'none', so it can still be focused and typed into with keyboard/Tab on web. The value isn't persisted (context guard works), but it should be set to editable={!lockActive}. Reference: /app/frontend/app/morning-alarm-editor.tsx:183"}
+    ]
+  },
+  "test_report_links": [".screenshots/m4.png", ".screenshots/m5.png", ".screenshots/m7.png"],
+  "action_items": [
+    "LOW: In the timer-locked EXTEND path, only extend when the slider moved above the remaining time (e.g. track a touched flag or use floor), or show the exact remaining time.",
+    "LOW: Let the /morning card metaRow wrap so the KEEP LIT badge isn't clipped at 375px.",
+    "LOW: Add editable={!lockActive} to the morning-label TextInput.",
+    "LOW (web): Stop the card's onPress from firing when its Switch is tapped."
+  ],
+  "critical_code_review_comments": [
+    "The lock is enforced at the context layer (updateMorningAlarm only accepts a larger lockUntil; delete and disable are blocked), so the UI isn't the only guard. Good.",
+    "isMorningTimerLocked requires enabled=true. Since a locked alarm can't be disabled this is consistent, but seeding enabled:false with a future lockUntil gives an unlocked alarm.",
+    "Saving an unlocked alarm always sends enabled:true, so editing a disabled alarm silently re-enables it (pre-existing).",
+    "router.back() after saving on a deep-linked editor (no history) leaves the user on the editor. This only happens in web deep-link testing."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "100% of requested flows (minor issues noted)"},
+  "seed_data_creation": "Only in the browser localStorage key am.morningAlarms (TEST_ prefixed), per Playwright session",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Each browser_automation call is a new context, so seed am.morningAlarms in the same script. The slider is a div[role=slider] (data-testid morning-lock-slider): a mouse click at a track position sets the value (x = box.x+10+(v-min)/(12-min)*(w-20)). Switch state: '[data-testid=X] input' is_disabled(). Browser time is UTC.",
+  "rca_of_issue": ""
+}

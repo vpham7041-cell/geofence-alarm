@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from "react-native";
+import Slider from "@react-native-community/slider";
 import { router, useLocalSearchParams } from "expo-router";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
@@ -13,7 +14,7 @@ import { useAlarms } from "@/src/context/AlarmContext";
 import { useToast } from "@/src/context/ToastContext";
 import { pickCustomSound } from "@/src/utils/customSound";
 import NfcDismissPicker from "@/src/components/NfcDismissPicker";
-import { isMorningWindowActive, morningWindowEnd } from "@/src/utils/containment";
+import { isMorningTimerLocked, isMorningWindowActive, morningWindowEnd } from "@/src/utils/containment";
 
 const pad = (n: number) => `${n}`.padStart(2, "0");
 const DOW = ["S", "M", "T", "W", "T", "F", "S"];
@@ -53,7 +54,14 @@ function MorningAlarmEditor() {
 
   // Every enabled morning alarm locks itself while its window is running — you
   // can't disable, edit or delete it until the end time passes.
-  const lockActive = !!editing && editing.enabled && isMorningWindowActive(editing);
+  const windowLocked = !!editing && editing.enabled && isMorningWindowActive(editing);
+  // Commitment lock set ahead of time (user-chosen 1–12 h). Can only be extended.
+  const timerLocked = !!editing && isMorningTimerLocked(editing);
+  const lockActive = windowLocked || timerLocked;
+  const remainingH = timerLocked ? Math.min(12, Math.ceil(((editing!.lockUntil ?? 0) - Date.now()) / 3600000)) : 1;
+  const [locked, setLocked] = useState(timerLocked);
+  const [lockHours, setLockHours] = useState(timerLocked ? remainingH : 2);
+  const sliderHours = Math.max(lockHours, remainingH);
 
   const toggleDay = (d: number) => setDays((p) => (p.includes(d) ? p.filter((x) => x !== d) : [...p, d].sort()));
 
@@ -74,7 +82,18 @@ function MorningAlarmEditor() {
   };
 
   const save = async () => {
-    if (lockActive) return;
+    if (windowLocked) return;
+    if (editing && timerLocked) {
+      if (sliderHours <= remainingH && lockHours === remainingH) {
+        router.back();
+        return;
+      }
+      const until = Math.max(editing.lockUntil ?? 0, Date.now() + sliderHours * 3600000);
+      await updateMorningAlarm(editing.id, { lockUntil: until });
+      toast("LOCK EXTENDED — ALARM STILL LOCKED", "warning");
+      router.back();
+      return;
+    }
     if (endHour * 60 + endMinute <= startHour * 60 + startMinute) {
       toast("WINDOW END MUST BE AFTER START", "error");
       return;
@@ -83,17 +102,18 @@ function MorningAlarmEditor() {
       label: label.trim(),
       startHour, startMinute, endHour, endMinute,
       repeatDays: days,
-      enabled: true,
+      enabled: locked ? true : editing?.enabled ?? true,
       customSoundUri,
       customSoundName,
       nfcChipId,
+      lockUntil: locked ? Date.now() + lockHours * 3600000 : undefined,
     };
     if (editing) {
       await updateMorningAlarm(editing.id, payload);
-      toast("MORNING ALARM UPDATED", "success");
+      toast(locked ? "MORNING ALARM LOCKED" : "MORNING ALARM UPDATED", locked ? "warning" : "success");
     } else {
       await addMorningAlarm(payload);
-      toast("MORNING ALARM SET", "success");
+      toast(locked ? "MORNING ALARM SET & LOCKED" : "MORNING ALARM SET", locked ? "warning" : "success");
     }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     router.back();
@@ -110,7 +130,7 @@ function MorningAlarmEditor() {
     <View style={styles.container}>
       <SubHeader title={editing ? "EDIT MORNING" : "NEW MORNING"} subtitle="// LIGHTS-ON WINDOW" />
       <ScrollView contentContainerStyle={{ padding: SPACING.lg, paddingBottom: insets.bottom + 120, gap: SPACING.xl }} showsVerticalScrollIndicator={false}>
-        {lockActive && (
+        {windowLocked && (
           <View style={styles.lockedBanner} testID="morning-locked-banner">
             <MaterialCommunityIcons name="lock" size={18} color={COLORS.error} />
             <View style={{ flex: 1, gap: 4 }}>
@@ -120,6 +140,20 @@ function MorningAlarmEditor() {
               <View style={styles.rowGap}>
                 <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>UNLOCKS IN</Mono>
                 <LockCountdown until={morningWindowEnd(editing!)} size={FONT_SIZE.lg} color={COLORS.error} />
+              </View>
+            </View>
+          </View>
+        )}
+        {timerLocked && !windowLocked && (
+          <View style={styles.lockedBanner} testID="morning-timer-locked-banner">
+            <MaterialCommunityIcons name="lock-clock" size={18} color={COLORS.error} />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Mono size={FONT_SIZE.sm} color={COLORS.error}>
+                LOCKED IN ADVANCE — YOU CAN&apos;T TURN OFF, EDIT, OR DELETE THIS ALARM. YOU CAN ONLY EXTEND THE LOCK.
+              </Mono>
+              <View style={styles.rowGap}>
+                <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>UNLOCKS IN</Mono>
+                <LockCountdown until={editing!.lockUntil!} size={FONT_SIZE.lg} color={COLORS.error} />
               </View>
             </View>
           </View>
@@ -156,6 +190,7 @@ function MorningAlarmEditor() {
               onChangeText={setLabel}
               placeholder="e.g. STAY UP FOR WORK"
               placeholderTextColor={COLORS.onSurfaceSecondary}
+              editable={!lockActive}
               style={styles.input}
             />
           </Section>
@@ -191,15 +226,54 @@ function MorningAlarmEditor() {
               {"// WHEN SET, THE ALARM ONLY STOPS ONCE THE LIGHTS ARE ON *AND* YOU TAP THIS CHIP. THE LIGHT ALARM STILL WORKS NORMALLY."}
             </Mono>
           </Section>
+        </View>
 
-          <Section label="COMMITMENT LOCK">
-            <View style={styles.lockInfo}>
-              <MaterialCommunityIcons name="lock-clock" size={18} color={COLORS.error} />
-              <Mono size={10} color={COLORS.error} style={{ flex: 1 }}>
-                {"WHILE THE WINDOW IS RUNNING THIS ALARM LOCKS ITSELF — THE ON/OFF SWITCH GREYS OUT AND YOU CAN'T DISABLE, EDIT OR DELETE IT. KEEP THE LIGHTS ON AND WAIT FOR THE END TIME."}
-              </Mono>
+        <View style={[{ gap: SPACING.sm }, windowLocked && styles.frozen, { pointerEvents: windowLocked ? "none" : "auto" }]}>
+          <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary} weight="bold">COMMITMENT LOCK</Mono>
+          <View style={styles.soundRow}>
+            <View style={[styles.rowGap, { flex: 1 }]}>
+              <MaterialCommunityIcons name={locked ? "lock" : "lock-open-variant"} size={18} color={locked ? COLORS.error : COLORS.brand} />
+              <Mono color={COLORS.onSurface}>{timerLocked ? "LOCKED — CANNOT UNDO" : "LOCK AHEAD OF TIME"}</Mono>
             </View>
-          </Section>
+            <Switch
+              testID="morning-lock-toggle"
+              value={locked}
+              disabled={timerLocked}
+              onValueChange={(v) => { Haptics.selectionAsync().catch(() => {}); setLocked(v); }}
+              trackColor={{ false: COLORS.surfaceTertiary, true: "#5a1a1a" }}
+              thumbColor={locked ? COLORS.error : COLORS.onSurfaceSecondary}
+            />
+          </View>
+          {locked && (
+            <View style={{ gap: SPACING.sm }}>
+              <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>{timerLocked ? "EXTEND LOCK TO" : "LOCK DURATION"}</Mono>
+              <View style={styles.rowGap}>
+                <Display testID="morning-lock-hours" size={FONT_SIZE["3xl"]} weight="bold" color={COLORS.error}>{sliderHours}</Display>
+                <Mono size={FONT_SIZE.lg} color={COLORS.onSurfaceSecondary}>{sliderHours === 1 ? "HOUR" : "HOURS"} LOCKED</Mono>
+              </View>
+              <Slider
+                testID="morning-lock-slider"
+                minimumValue={remainingH}
+                maximumValue={12}
+                step={1}
+                value={sliderHours}
+                onValueChange={(v) => { setLockHours(Math.round(v)); Haptics.selectionAsync().catch(() => {}); }}
+                minimumTrackTintColor={COLORS.error}
+                maximumTrackTintColor={COLORS.surfaceTertiary}
+                thumbTintColor={COLORS.error}
+              />
+              <View style={[styles.rowGap, { justifyContent: "space-between" }]}>
+                <Mono size={10} color={COLORS.onSurfaceSecondary}>{remainingH}H</Mono>
+                <Mono size={10} color={COLORS.onSurfaceSecondary}>12H</Mono>
+              </View>
+            </View>
+          )}
+          <View style={styles.lockInfo}>
+            <MaterialCommunityIcons name="lock-clock" size={18} color={COLORS.error} />
+            <Mono size={10} color={COLORS.error} style={{ flex: 1 }}>
+              {"ONCE LOCKED YOU CAN'T TURN OFF, EDIT OR DELETE THIS ALARM UNTIL THE TIMER RUNS OUT. IT ALSO LOCKS ITSELF WHILE THE WINDOW IS RUNNING — KEEP THE LIGHTS ON AND WAIT FOR THE END TIME."}
+            </Mono>
+          </View>
         </View>
 
         {editing && !lockActive && (
@@ -211,7 +285,7 @@ function MorningAlarmEditor() {
       </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + SPACING.md }]}>
-        <TacticalButton testID="morning-save" label={lockActive ? "LOCKED" : editing ? "UPDATE ALARM" : "SET ALARM"} onPress={save} disabled={lockActive} />
+        <TacticalButton testID="morning-save" label={windowLocked ? "LOCKED" : timerLocked ? "EXTEND LOCK" : editing ? "UPDATE ALARM" : "SET ALARM"} onPress={save} disabled={windowLocked} />
       </View>
 
       <ClockTimePicker

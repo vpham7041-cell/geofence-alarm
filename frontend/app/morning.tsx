@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { COLORS, FONT_SIZE, RADIUS, SPACING } from "@/src/theme/tokens";
 import SubHeader from "@/src/components/SubHeader";
 import { Display, Mono } from "@/src/components/ui";
+import LockCountdown from "@/src/components/LockCountdown";
 import { useAlarms } from "@/src/context/AlarmContext";
 import { MorningAlarm, morningWindowLabel, isMorningLockActive } from "@/src/utils/containment";
 
@@ -99,6 +100,9 @@ function MorningRow({ alarm, ringing, lockActive, onToggle }: { alarm: MorningAl
             <MaterialCommunityIcons name={lockActive ? "lock" : "lock-clock"} size={12} color={lockActive ? COLORS.error : COLORS.onSurfaceSecondary} />
             <Mono size={10} color={lockActive ? COLORS.error : COLORS.onSurfaceSecondary} weight="bold">{lockActive ? "LOCKED" : "LOCKS IN WINDOW"}</Mono>
           </View>
+          {lockActive && !!alarm.lockUntil && alarm.lockUntil > Date.now() && (
+            <LockCountdown until={alarm.lockUntil} size={10} color={COLORS.error} />
+          )}
           <View style={styles.badge}>
             <MaterialCommunityIcons name="lightbulb-on" size={12} color={COLORS.warning} />
             <Mono size={10} color={COLORS.warning} weight="bold">KEEP LIT</Mono>
@@ -112,11 +116,11 @@ function MorningRow({ alarm, ringing, lockActive, onToggle }: { alarm: MorningAl
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.surface },
   calBtn: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.sm, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.md },
-  rowGap: { flexDirection: "row", alignItems: "center", gap: SPACING.sm },
+  rowGap: { flexDirection: "row", alignItems: "center", gap: SPACING.sm, flexWrap: "wrap" },
   empty: { alignItems: "center", paddingVertical: SPACING.xl * 2 },
   card: { backgroundColor: COLORS.surfaceSecondary, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md, padding: SPACING.lg, gap: SPACING.xs },
   cardTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  metaRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: SPACING.xs },
+  metaRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: SPACING.sm, marginTop: SPACING.xs },
   daysRow: { flexDirection: "row", gap: SPACING.sm },
   badge: { flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderColor: COLORS.warning, borderRadius: RADIUS.sm, paddingHorizontal: SPACING.sm, paddingVertical: 2 },
   fab: { position: "absolute", right: SPACING.lg, width: 56, height: 56, borderRadius: 28, backgroundColor: COLORS.brand, alignItems: "center", justifyContent: "center", shadowColor: COLORS.brand, shadowOpacity: 0.4, shadowRadius: 8, elevation: 6 },

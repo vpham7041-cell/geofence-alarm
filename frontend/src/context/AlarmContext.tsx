@@ -262,8 +262,11 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       persistMorning(
         morningLightRef.current.map((m) => {
           if (m.id !== id) return m;
-          // Frozen while the window is active — no edits get through.
-          if (isMorningLockActive(m)) return m;
+          // Frozen while locked — the only change allowed is extending the lock.
+          if (isMorningLockActive(m)) {
+            if (patch.lockUntil && patch.lockUntil > (m.lockUntil ?? 0)) return { ...m, lockUntil: patch.lockUntil };
+            return m;
+          }
           return { ...m, ...patch };
         }),
       );

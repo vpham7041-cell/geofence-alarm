@@ -65,6 +65,9 @@ export interface MorningAlarm {
   // Optional NFC dismissal: id of a saved NfcChip. When set, the ringing alarm
   // only stops once BOTH the lights are back on AND the chip has been tapped.
   nfcChipId?: string;
+  // Optional commitment lock set ahead of time: until this epoch ms the alarm
+  // can't be turned off, edited or deleted (the lock can only be extended).
+  lockUntil?: number;
   createdAt: number;
 }
 
@@ -104,9 +107,12 @@ export function morningWindowEnd(a: MorningAlarm, now: Date = new Date()): numbe
   return end.getTime();
 }
 
-/** The window lock is inherent to every enabled morning alarm: while its
- *  window is running you can't disable, edit, or delete it — you must keep the
- *  lights on and wait until the end time passes. */
+/** A morning alarm is locked (can't disable, edit, or delete) while its window
+ *  is running, and also while a commitment lock set ahead of time is engaged. */
 export function isMorningLockActive(a: MorningAlarm, now: Date = new Date()): boolean {
-  return a.enabled && isMorningWindowActive(a, now);
+  return a.enabled && (isMorningWindowActive(a, now) || isMorningTimerLocked(a, now));
+}
+
+export function isMorningTimerLocked(a: MorningAlarm, now: Date = new Date()): boolean {
+  return a.enabled && (a.lockUntil ?? 0) > now.getTime();
 }

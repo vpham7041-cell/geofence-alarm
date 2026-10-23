@@ -71,3 +71,4 @@ Dark tactical/HUD Expo alarm app. Alarms fire at a scheduled time; a geofence co
 - Geofence scheduled alarms: optional nfcChipId; DISMISS needs geofence condition (if set) AND chip tap (ring.tsx). Not available for containment alarms. Snooze still allowed.
 - Web/Expo Go: NFC unsupported; diagnostic "SIMULATE CHIP TAP" shown. Real NFC requires native build.
 - Editors wait for storage load before initialising (prevents overwrite on reload).
+- Morning commitment lock (Jun 2026): optional `lockUntil` (1–12h chosen). While locked: can't turn off, edit or delete; can only extend. Window-active auto-lock still applies.
