@@ -1,0 +1,40 @@
+{
+  "summary": "Frontend-only verification of NFC dismissal feature on https://geofence-alarm.preview.emergentagent.com (390x844, fresh localStorage per run, chips seeded via localStorage key 'am.nfcChips' — web AsyncStorage uses raw key, no prefix). ALL requested flows PASS, 0 pageerrors, 0 red screens. (1) Boot: hub-geofence -> /ops, hub-morning -> /morning. (2) /morning-settings shows open-nfc-chips row ('// 0 SAVED · SCAN, NAME & MANAGE TAGS') -> /nfc-chips; empty state 'NO CHIPS SAVED YET'; nfc-add opens name modal; nfc-scan shows toast 'NFC UNAVAILABLE — NEEDS A DEVICE BUILD', nothing saved, modal stays open, nfc-cancel closes. With seeded chips: list renders name+UID, rename (nfc-rename-*/nfc-rename-input/nfc-rename-save) and delete (nfc-delete-*) work and persist. Empty picker nfc-go-settings -> /nfc-chips. (3) Morning editor: NFC DISMISSAL section with nfc-pick-off / nfc-pick-c1; selecting c1 + save persists nfcChipId:'c1'; reopening from card shows c1 selected; OFF + save removes nfcChipId. In active-window locked editor the picker is frozen (click OFF has no effect). (4) Geofence editor: NFC DISMISSAL shown for SCHEDULED, hidden for STAY-IN-ZONE; save persists nfcChipId; reopen shows selected; containment saves nfcChipId undefined even if c1 picked before switching type. (5) /ring: standard+NFC -> DISMISS LOCKED (aria-disabled) until nfc-sim-tap, then 'CHIP TAPPED', DISMISS works -> /ops. Geofence+NFC -> NFC alone keeps locked; geo alone (ring-simulate) keeps locked; both -> DISMISS -> /ops. Non-NFC alarm: no panel, dismiss unlocked. preview=1 skips NFC. (6) /light-ring via sim-dark during active window: NFC alarm stays open after light-sim-on (4.5s) and closes to '/' only after nfc-sim-tap (log 'LIGHTS ON + CHIP TAPPED'); reverse order (chip then lights) also works; non-NFC alarm auto-closes on light-sim-on. (7) Regression: /morning card LOCKED badge + disabled toggle, locked banner, clock picker (PM + SET -> '06:30 PM') all OK. Issues found: dangling chip reference after chip delete makes alarms undismissable; editor state lost on direct-load/reload (pre-existing pattern, now also drops nfcChipId); toast renders under modal backdrop; small sim-tap touch target.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "deleteNfcChip / NfcScanPanel (dangling chip)", "issue": "Deleting a chip that is assigned to alarms leaves alarm.nfcChipId pointing at a missing chip. Ring screen then shows 'TAP CHIP: MISSING CHIP // ASSIGNED CHIP WAS DELETED' with NO scan or sim button, so DISMISS stays LOCKED forever (only SNOOZE possible). On light-ring the monitor's nfcOk check (AlarmContext.tsx:770) never passes, so the morning alarm can only stop when the window ends. Delete has no confirmation or 'used by N alarms' warning. Reproduced on /ring?alarmId=a4 with nfcChipId:'cX'. Fix: on deleteNfcChip clear nfcChipId from alarms/morningAlarms (or block delete while assigned), and/or treat missing chip as satisfied in ring.tsx:127 and AlarmContext.tsx:770.", "testID": "nfc-scan-panel, nfc-delete-*", "priority": "MEDIUM"},
+      {"component": "morning-alarm-editor.tsx / alarm-editor.tsx state init", "issue": "Editors init useState from `editing` (e.g. morning-alarm-editor.tsx:44, alarm-editor.tsx:44) which is undefined on a direct/deep-link load before storage finishes loading. Reloading /morning-alarm-editor?id=X or /alarm-editor?alarmId=a1 shows empty label and NFC OFF; pressing save then overwrote the stored alarm with label:'' and removed nfcChipId (verified data loss). Pre-existing pattern, now also affects NFC. Fix: gate render on context `loading`, or sync state via useEffect when `editing` resolves.", "testID": "morning-save, editor-save", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/nfc-chips add modal", "issues": ["Toast 'NFC UNAVAILABLE — NEEDS A DEVICE BUILD' renders beneath the Modal's rgba(0,0,0,0.75) backdrop, so it appears dimmed/low-contrast while the modal is open. Consider showing an inline error inside the modal or rendering toasts above modals."]},
+      {"screen": "/ring, /light-ring NfcScanPanel", "issues": ["nfc-sim-tap touch target is 32px tall (<44px). Diagnostic only, low priority.", "nfc-rename/nfc-delete icon buttons are 28x29 (hitSlop 8 compensates on native)."]}
+    ],
+    "react_native_issues": [
+      {"component": "shadow* style props", "issue": "Pre-existing RN-Web warning 'shadow* style props are deprecated. Use boxShadow' (non-blocking)."},
+      {"component": "props.pointerEvents", "issue": "RN-Web still warns 'props.pointerEvents is deprecated' — morning-alarm-editor was migrated to style, but Animated.View pointerEvents='none' remains in ring.tsx:188 and light-ring.tsx:60. Reference: /app/frontend/app/ring.tsx:188"}
+    ]
+  },
+  "test_report_links": ["/app/test_reports/iteration_14.json"],
+  "action_items": [
+    "Handle dangling chip references: on deleteNfcChip strip nfcChipId from alarms and morningAlarms (or confirm/block delete when assigned); and make ring.tsx needsNfc / AlarmContext light monitor nfcOk treat a missing chip as satisfied (or render nfc-sim-tap/fallback) so alarms can't become undismissable.",
+    "Optional: fix editor state init on direct load (gate on `loading` or useEffect-sync from `editing`) to prevent overwriting label/nfcChipId with defaults.",
+    "Optional: show the NFC-unavailable message inside the add-chip modal (toast sits under the modal backdrop).",
+    "Optional: ring.tsx:112 `if (alarm === undefined && params.alarmId) router.back()` fires while alarms are still loading (logged 'GO_BACK was not handled' on direct load) — on a cold-start deep link with history this could pop the ring screen; gate on `loading`."
+  ],
+  "critical_code_review_comments": [
+    "ring.tsx:127-128 canDismiss = (!geo || satisfied) && (!needsNfc || nfcOk) correctly stacks; needsNfc excludes containment and preview. Verified.",
+    "AlarmContext.tsx:767-779 light monitor uses lightNfcOkRef so NFC confirmation survives across ticks; reset on new trigger and on silence. Verified both orders.",
+    "alarm-editor.tsx:148 nfcChipId: isContain ? undefined : nfcChipId — containment never stores a chip. Verified.",
+    "SNOOZE remains available on NFC-locked /ring (bypasses NFC by design, same as geofence lock) — confirm this is intended.",
+    "nfc.ts lazily requires react-native-nfc-manager and returns unsupported on web — no web crash. No deprecated expo-av/expo-barcode-scanner/expo-background-fetch in package.json."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "100% of requested flows pass (8/8); 1 medium edge-case bug (dangling chip) + 1 low pre-existing bug"},
+  "seed_data_creation": "Browser localStorage only: am.nfcChips=[{id:'c1',name:'Bathroom',uid:'04a1b2c3'}], am.alarms (a1 standard+NFC, a2 geofence arrival+NFC at 40,-74 r200, a3 plain, a4 dangling 'cX'), am.morningAlarms m1 with window [now-30m, now+60m]. Discarded with Playwright context.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web AsyncStorage keys are raw ('am.nfcChips','am.alarms','am.morningAlarms','am.morningConfig','am.logs'). Seed then page.goto. Light ring: seed an enabled morning alarm whose window spans now, open /morning-settings, click sim-dark -> /light-ring?id=... within ~1.5s; light-sim-on sets mock lux 400; auto-close goes to '/'. Ring: /ring?alarmId=X; DISMISS state via aria-disabled on ring-dismiss. Selected picker pill bg = rgb(0, 255, 102).",
+  "rca_of_issue": "Dangling chip: deleteNfcChip (AlarmContext.tsx:241-250) only filters nfcChips; alarms keep nfcChipId. ring.tsx:127 needsNfc depends only on alarm.nfcChipId, and NfcScanPanel renders no action when chip is undefined, so nfcOk can never become true. Repro: seed alarm with nfcChipId not in am.nfcChips -> /ring?alarmId=... -> DISMISS LOCKED permanently."
+}

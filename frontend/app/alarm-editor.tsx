@@ -16,15 +16,23 @@ import { formatCoord } from "@/src/utils/geo";
 import { pickCustomSound } from "@/src/utils/customSound";
 import { nextWindowEnd } from "@/src/utils/containment";
 import { AlarmKind, DismissMode, GeofenceCondition } from "@/src/types";
+import NfcDismissPicker from "@/src/components/NfcDismissPicker";
 
 const DAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
 const pad = (n: number) => `${n}`.padStart(2, "0");
 const DEFAULT_COORD = { latitude: 37.7749, longitude: -122.4194 };
 
-export default function AlarmEditor() {
+// Wait for persisted alarms to load so the form never initialises empty and
+// overwrites a saved alarm on reload / deep link.
+export default function AlarmEditorGate() {
+  const { loading } = useAlarms();
+  return loading ? null : <AlarmEditor />;
+}
+
+function AlarmEditor() {
   const insets = useSafeAreaInsets();
   const { alarmId } = useLocalSearchParams<{ alarmId?: string }>();
-  const { alarms, zones, addAlarm, updateAlarm, deleteAlarm, captureCurrentPosition, currentPosition } = useAlarms();
+  const { alarms, zones, addAlarm, updateAlarm, deleteAlarm, captureCurrentPosition, currentPosition, nfcChips } = useAlarms();
   const toast = useToast();
 
   const editing = useMemo(() => alarms.find((a) => a.id === alarmId), [alarms, alarmId]);
@@ -40,6 +48,7 @@ export default function AlarmEditor() {
   const [soundEnabled, setSoundEnabled] = useState(editing?.soundEnabled ?? true);
   const [customSoundUri, setCustomSoundUri] = useState<string | undefined>(editing?.customSoundUri);
   const [customSoundName, setCustomSoundName] = useState<string | undefined>(editing?.customSoundName);
+  const [nfcChipId, setNfcChipId] = useState<string | undefined>(editing?.nfcChipId);
   const [dismissMode, setDismissMode] = useState<DismissMode>(editing?.dismissMode ?? "standard");
   const [coord, setCoord] = useState({
     latitude: editing?.latitude ?? DEFAULT_COORD.latitude,
@@ -143,6 +152,7 @@ export default function AlarmEditor() {
       soundEnabled,
       customSoundUri,
       customSoundName,
+      nfcChipId: isContain ? undefined : nfcChipId,
       dismissMode: isContain ? "standard" : dismissMode,
       latitude: showGeo ? coord.latitude : undefined,
       longitude: showGeo ? coord.longitude : undefined,
@@ -317,6 +327,16 @@ export default function AlarmEditor() {
             </View>
             <Mono size={10} color={COLORS.onSurfaceSecondary}>
               // PICK ANY AUDIO FILE FROM YOUR DEVICE · PLAYS ON THE NATIVE BUILD ALARM
+            </Mono>
+          </Section>
+        )}
+
+        {/* NFC dismissal (stacks with the dismiss method above) */}
+        {!isContain && (
+          <Section label="NFC DISMISSAL">
+            <NfcDismissPicker chips={nfcChips} value={nfcChipId} onChange={setNfcChipId} />
+            <Mono size={10} color={COLORS.onSurfaceSecondary}>
+              {"// IF SET, YOU MUST ALSO TAP THIS CHIP BEFORE DISMISS UNLOCKS"}
             </Mono>
           </Section>
         )}

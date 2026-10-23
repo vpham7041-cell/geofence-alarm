@@ -118,7 +118,6 @@ const styles = StyleSheet.create({
   cardTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   metaRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: SPACING.xs },
   daysRow: { flexDirection: "row", gap: SPACING.sm },
-  rowGap: { flexDirection: "row", alignItems: "center", gap: SPACING.sm },
   badge: { flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderColor: COLORS.warning, borderRadius: RADIUS.sm, paddingHorizontal: SPACING.sm, paddingVertical: 2 },
   fab: { position: "absolute", right: SPACING.lg, width: 56, height: 56, borderRadius: 28, backgroundColor: COLORS.brand, alignItems: "center", justifyContent: "center", shadowColor: COLORS.brand, shadowOpacity: 0.4, shadowRadius: 8, elevation: 6 },
 });

@@ -1,6 +1,7 @@
 import React from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { router } from "expo-router";
 import Slider from "@react-native-community/slider";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -11,7 +12,7 @@ import { useAlarms } from "@/src/context/AlarmContext";
 
 export default function MorningSettings() {
   const insets = useSafeAreaInsets();
-  const { morningConfig, setMorningConfig, lightLux, lightSensorAvailable, mockLux, setMockLux } = useAlarms();
+  const { morningConfig, setMorningConfig, lightLux, lightSensorAvailable, mockLux, setMockLux, nfcChips } = useAlarms();
 
   const threshold = morningConfig.thresholdLux;
   const lux = lightLux;
@@ -106,6 +107,18 @@ export default function MorningSettings() {
             {"⚠ BACKGROUND MONITORING RUNS ONLY ON AN INSTALLED ANDROID BUILD, NOT IN PREVIEW/EXPO GO."}
           </Mono>
         </View>
+
+        {/* NFC chips */}
+        <Pressable testID="open-nfc-chips" onPress={() => router.push("/nfc-chips")} style={[styles.panel, styles.rowBetween]}>
+          <View style={[styles.rowGap, { flex: 1 }]}>
+            <MaterialCommunityIcons name="nfc-variant" size={20} color={COLORS.brand} />
+            <View style={{ flex: 1 }}>
+              <Mono size={FONT_SIZE.sm} color={COLORS.onSurface} weight="bold">NFC CHIPS</Mono>
+              <Mono size={10} color={COLORS.onSurfaceSecondary}>{`// ${nfcChips.length} SAVED · SCAN, NAME & MANAGE TAGS`}</Mono>
+            </View>
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={20} color={COLORS.onSurfaceSecondary} />
+        </Pressable>
 
         {/* diagnostics */}
         <View style={styles.panel}>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Vibration, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -18,6 +18,7 @@ import { nativeAlarm } from "@/src/utils/nativeAlarm";
 import { ringtone } from "@/src/utils/ringtone";
 import { Display, Mono, TacticalButton } from "@/src/components/ui";
 import { formatCoord, formatDistance } from "@/src/utils/geo";
+import NfcScanPanel from "@/src/components/NfcScanPanel";
 
 const pad = (n: number) => `${n}`.padStart(2, "0");
 const DAY_NAMES = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
@@ -38,8 +39,11 @@ export default function Ring() {
     mockPosition,
     currentPosition,
     containmentAlertId,
+    nfcChips,
+    loading,
   } = useAlarms();
   const toast = useToast();
+  const [nfcOk, setNfcOk] = useState(false);
 
   const alarm = useMemo(() => alarms.find((a) => a.id === params.alarmId), [alarms, params.alarmId]);
   const preview = params.preview === "1";
@@ -106,8 +110,8 @@ export default function Ring() {
   }, [warn, flash]);
 
   useEffect(() => {
-    if (alarm === undefined && params.alarmId) router.back();
-  }, [alarm, params.alarmId]);
+    if (!loading && alarm === undefined && params.alarmId) router.back();
+  }, [loading, alarm, params.alarmId]);
 
   const iconStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
   const borderStyle = useAnimatedStyle(() => ({ opacity: warn ? 0.35 + flash.value * 0.65 : 0 }));
@@ -120,7 +124,9 @@ export default function Ring() {
     );
   }
 
-  const canDismiss = !geo || satisfied;
+  // Stacked dismissal: geofence condition (if any) AND the NFC chip (if any).
+  const needsNfc = !isContain && !!alarm.nfcChipId && !preview;
+  const canDismiss = (!geo || satisfied) && (!needsNfc || nfcOk);
   const accent = isContain
     ? insideZone
       ? COLORS.brand
@@ -150,7 +156,7 @@ export default function Ring() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
     toast(preview ? "PREVIEW ENDED" : "ALARM DISMISSED", "success");
     router.dismissAll?.();
-    router.replace("/(tabs)");
+    router.replace("/ops");
   };
 
   const handleSnooze = async () => {
@@ -161,7 +167,7 @@ export default function Ring() {
       toast("SNOOZED +9 MIN", "warning");
     } else toast("PREVIEW — SNOOZE DISABLED", "info");
     router.dismissAll?.();
-    router.replace("/(tabs)");
+    router.replace("/ops");
   };
 
   const handleSimulate = () => {
@@ -246,6 +252,10 @@ export default function Ring() {
             </View>
             <Mono size={10} color={COLORS.onSurfaceSecondary}>{formatCoord({ latitude: alarm.latitude!, longitude: alarm.longitude! })}</Mono>
           </View>
+        )}
+
+        {needsNfc && (
+          <NfcScanPanel chip={nfcChips.find((c) => c.id === alarm.nfcChipId)} done={nfcOk} onMatched={() => setNfcOk(true)} />
         )}
       </View>
 

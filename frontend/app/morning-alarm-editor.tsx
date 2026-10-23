@@ -12,6 +12,7 @@ import { Display, Mono, TacticalButton } from "@/src/components/ui";
 import { useAlarms } from "@/src/context/AlarmContext";
 import { useToast } from "@/src/context/ToastContext";
 import { pickCustomSound } from "@/src/utils/customSound";
+import NfcDismissPicker from "@/src/components/NfcDismissPicker";
 import { isMorningWindowActive, morningWindowEnd } from "@/src/utils/containment";
 
 const pad = (n: number) => `${n}`.padStart(2, "0");
@@ -24,10 +25,17 @@ function fmt12(hour24: number, minute: number): string {
   return `${pad(h)}:${pad(minute)} ${period}`;
 }
 
-export default function MorningAlarmEditor() {
+// Wait for persisted alarms to load so the form never initialises empty and
+// overwrites a saved alarm on reload / deep link.
+export default function MorningAlarmEditorGate() {
+  const { loading } = useAlarms();
+  return loading ? null : <MorningAlarmEditor />;
+}
+
+function MorningAlarmEditor() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ id?: string }>();
-  const { morningAlarms, addMorningAlarm, updateMorningAlarm, deleteMorningAlarm } = useAlarms();
+  const { morningAlarms, addMorningAlarm, updateMorningAlarm, deleteMorningAlarm, nfcChips } = useAlarms();
   const toast = useToast();
 
   const editing = useMemo(() => morningAlarms.find((m) => m.id === params.id), [morningAlarms, params.id]);
@@ -40,6 +48,7 @@ export default function MorningAlarmEditor() {
   const [days, setDays] = useState<number[]>(editing?.repeatDays ?? []);
   const [customSoundUri, setCustomSoundUri] = useState<string | undefined>(editing?.customSoundUri);
   const [customSoundName, setCustomSoundName] = useState<string | undefined>(editing?.customSoundName);
+  const [nfcChipId, setNfcChipId] = useState<string | undefined>(editing?.nfcChipId);
   const [picker, setPicker] = useState<null | "start" | "end">(null);
 
   // Every enabled morning alarm locks itself while its window is running — you
@@ -77,6 +86,7 @@ export default function MorningAlarmEditor() {
       enabled: true,
       customSoundUri,
       customSoundName,
+      nfcChipId,
     };
     if (editing) {
       await updateMorningAlarm(editing.id, payload);
@@ -172,6 +182,13 @@ export default function MorningAlarmEditor() {
             </View>
             <Mono size={10} color={COLORS.onSurfaceSecondary}>
               {"// PICK ANY AUDIO FILE FROM YOUR DEVICE · PLAYS WHEN THE ROOM GOES DARK"}
+            </Mono>
+          </Section>
+
+          <Section label="NFC DISMISSAL">
+            <NfcDismissPicker chips={nfcChips} value={nfcChipId} onChange={setNfcChipId} />
+            <Mono size={10} color={COLORS.onSurfaceSecondary}>
+              {"// WHEN SET, THE ALARM ONLY STOPS ONCE THE LIGHTS ARE ON *AND* YOU TAP THIS CHIP. THE LIGHT ALARM STILL WORKS NORMALLY."}
             </Mono>
           </Section>
 

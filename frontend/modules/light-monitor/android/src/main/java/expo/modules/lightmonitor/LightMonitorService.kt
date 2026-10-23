@@ -34,7 +34,8 @@ data class LightAlarm(
   val startMin: Int,
   val endMin: Int,
   val repeatDays: List<Int>,
-  val soundUri: String?
+  val soundUri: String?,
+  val nfcUid: String?
 )
 
 class LightMonitorService : Service(), SensorEventListener {
@@ -54,6 +55,14 @@ class LightMonitorService : Service(), SensorEventListener {
     @Volatile var thresholdLux: Float = 15f
     @Volatile var ringing: Boolean = false
     @Volatile var ringingLabel: String = ""
+    // NFC dismissal: when non-null the ringing alarm also needs this chip tapped.
+    @Volatile var requiredNfcUid: String? = null
+    @Volatile var nfcTapped: Boolean = false
+    // Called by LightAlarmActivity when a tag is read; marks it tapped on match.
+    fun reportNfcUid(uid: String) {
+      val req = requiredNfcUid ?: return
+      if (uid.equals(req, ignoreCase = true)) nfcTapped = true
+    }
     // Activity registers this so it can auto-finish the moment the alarm stops.
     @Volatile var onAlarmStopped: (() -> Unit)? = null
 
@@ -150,7 +159,8 @@ class LightMonitorService : Service(), SensorEventListener {
               startMin = a.optInt("startHour") * 60 + a.optInt("startMinute"),
               endMin = a.optInt("endHour") * 60 + a.optInt("endMinute"),
               repeatDays = days,
-              soundUri = if (a.isNull("soundUri")) null else a.optString("soundUri", null)
+              soundUri = if (a.isNull("soundUri")) null else a.optString("soundUri", null),
+              nfcUid = if (a.isNull("nfcUid")) null else a.optString("nfcUid", null)
             )
           )
         }
@@ -190,7 +200,8 @@ class LightMonitorService : Service(), SensorEventListener {
       maxAlarmVolume()
       val stillActive = active != null && active.id == currentAlarmId
       val lit = latestLux >= 0f && latestLux >= thresholdLux
-      if (!stillActive || lit) stopAlarm()
+      val nfcOk = requiredNfcUid == null || nfcTapped
+      if (!stillActive || (lit && nfcOk)) stopAlarm()
       return
     }
 
@@ -203,6 +214,8 @@ class LightMonitorService : Service(), SensorEventListener {
     currentAlarmId = a.id
     ringing = true
     ringingLabel = a.label
+    requiredNfcUid = a.nfcUid
+    nfcTapped = false
     maxAlarmVolume()
     playSound(a.soundUri)
     startVibration()
@@ -219,6 +232,8 @@ class LightMonitorService : Service(), SensorEventListener {
   private fun stopAlarm() {
     ringing = false
     currentAlarmId = null
+    requiredNfcUid = null
+    nfcTapped = false
     stopSound()
     stopVibration()
     onAlarmStopped?.invoke()

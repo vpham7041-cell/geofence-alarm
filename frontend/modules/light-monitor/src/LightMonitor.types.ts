@@ -7,6 +7,7 @@ export type MorningLightAlarm = {
   endMinute: number;
   repeatDays: number[]; // 0=Sun..6=Sat, empty = every day
   soundUri?: string;
+  nfcUid?: string; // if set, the alarm only clears once this chip is tapped AND lights are on
 };
 
 export type LightMonitorConfig = {

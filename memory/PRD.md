@@ -64,3 +64,10 @@ Dark tactical/HUD Expo alarm app. Alarms fire at a scheduled time; a geofence co
 - Window lock is now AUTOMATIC for every enabled morning alarm (no opt-in toggle). While the window is active the enable/disable Switch greys out and the alarm can't be disabled/edited/deleted; frees up when the end time passes. isMorningLockActive = enabled && isMorningWindowActive. Removed the `locked` field + lock toggle UI.
 - Native (LightMonitorService): on alarm start and every monitor tick while ringing, STREAM_ALARM is pinned to max (maxAlarmVolume) so the volume-down buttons can't quiet the alarm — mirrors the geofence alarm behavior. Android-build-only.
 - Verified: testing agent iteration_13 — all 7 morning + geofence frontend flows pass. Native volume + background service remain device/build-only.
+
+## NFC Dismissal (Jun 2026)
+- Shared named NFC chip library (`am.nfcChips`), managed at /nfc-chips (entry from Morning Settings). Chips in use by an alarm can't be deleted.
+- Morning alarms: optional nfcChipId; stacked — lights on AND chip tapped (JS flow in AlarmContext + native LightMonitorService/LightAlarmActivity reader mode).
+- Geofence scheduled alarms: optional nfcChipId; DISMISS needs geofence condition (if set) AND chip tap (ring.tsx). Not available for containment alarms. Snooze still allowed.
+- Web/Expo Go: NFC unsupported; diagnostic "SIMULATE CHIP TAP" shown. Real NFC requires native build.
+- Editors wait for storage load before initialising (prevents overwrite on reload).

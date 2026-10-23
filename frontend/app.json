@@ -84,7 +84,14 @@
       ],
       "expo-audio",
       "./plugins/withAlarmPermissions",
-      "expo-asset"
+      "expo-asset",
+      [
+        "react-native-nfc-manager",
+        {
+          "nfcPermission": "Tap a saved NFC chip to dismiss your alarms",
+          "includeNdefEntitlement": true
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

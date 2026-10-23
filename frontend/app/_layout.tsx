@@ -64,6 +64,7 @@ export default function RootLayout() {
                   <Stack.Screen name="(tabs)" />
                   <Stack.Screen name="morning" />
                   <Stack.Screen name="morning-settings" />
+                  <Stack.Screen name="nfc-chips" />
                   <Stack.Screen name="morning-alarm-editor" options={{ presentation: "modal" }} />
                   <Stack.Screen
                     name="alarm-editor"

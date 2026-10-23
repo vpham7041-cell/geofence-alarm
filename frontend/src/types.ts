@@ -34,6 +34,16 @@ export interface Alarm {
   locked?: boolean;
   lockLeadMinutes?: number; // chosen lock duration in minutes (60..720)
   lockUntil?: number; // absolute epoch ms when the lock auto-releases
+  // Optional NFC dismissal: id of a saved NfcChip that must be tapped (in
+  // addition to any geofence condition) before the alarm can be dismissed.
+  nfcChipId?: string;
+  createdAt: number;
+}
+
+export interface NfcChip {
+  id: string;
+  name: string;
+  uid: string; // lowercase hex UID read from the physical tag
   createdAt: number;
 }
 

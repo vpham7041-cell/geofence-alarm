@@ -9,11 +9,12 @@ import { Display, Mono } from "@/src/components/ui";
 import { useAlarms } from "@/src/context/AlarmContext";
 import { ringtone } from "@/src/utils/ringtone";
 import { morningWindowLabel } from "@/src/utils/containment";
+import NfcScanPanel from "@/src/components/NfcScanPanel";
 
 export default function LightRing() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ id?: string }>();
-  const { morningAlarms, morningConfig, lightLux, lightAlertId, setMockLux, lightSensorAvailable } = useAlarms();
+  const { morningAlarms, morningConfig, lightLux, lightAlertId, setMockLux, lightSensorAvailable, nfcChips, lightNfcOk, confirmLightNfc } = useAlarms();
 
   const alarm = useMemo(
     () => morningAlarms.find((m) => m.id === (params.id ?? lightAlertId)),
@@ -87,8 +88,14 @@ export default function LightRing() {
           <Mono size={10} color={COLORS.onSurfaceSecondary}>NEED ≥ {morningConfig.thresholdLux}</Mono>
         </View>
 
+        {!!alarm?.nfcChipId && (
+          <NfcScanPanel chip={nfcChips.find((c) => c.id === alarm.nfcChipId)} done={lightNfcOk} onMatched={confirmLightNfc} />
+        )}
+
         <Mono size={FONT_SIZE.sm} color={COLORS.error} style={{ marginTop: SPACING.xl, textAlign: "center" }}>
-          ALARM STOPS AUTOMATICALLY WHEN THE LIGHTS ARE BACK ON
+          {alarm?.nfcChipId
+            ? "ALARM STOPS ONLY WHEN THE LIGHTS ARE ON AND YOUR CHIP IS TAPPED"
+            : "ALARM STOPS AUTOMATICALLY WHEN THE LIGHTS ARE BACK ON"}
         </Mono>
       </View>
 

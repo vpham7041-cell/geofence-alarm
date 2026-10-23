@@ -18,7 +18,7 @@ import { haversine, Coord } from "@/src/utils/geo";
 import { isWindowActive, isMorningWindowActive, isMorningLockActive, MorningAlarm, MorningConfig, DEFAULT_MORNING_CONFIG } from "@/src/utils/containment";
 import { subscribeLux, isLightSensorAvailable } from "@/src/utils/lightSensor";
 import LightMonitor from "@/modules/light-monitor";
-import { Alarm, LogEvent, LogType, Zone } from "@/src/types";
+import { Alarm, LogEvent, LogType, Zone, NfcChip } from "@/src/types";
 
 const K_ALARMS = "am.alarms";
 const K_ZONES = "am.zones";
@@ -26,6 +26,7 @@ const K_LOGS = "am.logs";
 const K_PERSIST = "am.persistentStatus";
 const K_MORNING_ALARMS = "am.morningAlarms";
 const K_MORNING_CFG = "am.morningConfig";
+const K_NFC = "am.nfcChips";
 
 // expo-notifications is intentionally NOT statically imported. On Android inside
 // Expo Go (SDK 53+) the module logs a prominent "push notifications removed from
@@ -89,6 +90,15 @@ interface AlarmContextValue {
   updateMorningAlarm: (id: string, patch: Partial<MorningAlarm>) => Promise<void>;
   deleteMorningAlarm: (id: string) => Promise<void>;
   toggleMorningAlarm: (id: string, enabled: boolean) => Promise<void>;
+  // Saved NFC chips — one shared list used by both morning and geofence alarms.
+  nfcChips: NfcChip[];
+  addNfcChip: (name: string, uid: string) => Promise<NfcChip>;
+  renameNfcChip: (id: string, name: string) => Promise<void>;
+  deleteNfcChip: (id: string) => Promise<void>;
+  // JS (preview/foreground) morning flow: true once the required chip was tapped
+  // for the currently-ringing light alarm.
+  lightNfcOk: boolean;
+  confirmLightNfc: () => void;
   morningConfig: MorningConfig;
   setMorningConfig: (patch: Partial<MorningConfig>) => void;
   lightLux: number | null;
@@ -137,6 +147,7 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   const [mockPosition, setMockPositionState] = useState<Coord | null>(null);
   const [containmentAlertId, setContainmentAlertId] = useState<string | null>(null);
   const [morningAlarms, setMorningAlarms] = useState<MorningAlarm[]>([]);
+  const [nfcChips, setNfcChips] = useState<NfcChip[]>([]);
   const [morningConfig, setMorningConfigState] = useState<MorningConfig>(DEFAULT_MORNING_CONFIG);
   const [lightLux, setLightLux] = useState<number | null>(null);
   const [lightSensorAvailable, setLightSensorAvailable] = useState(false);
@@ -165,6 +176,12 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   const mockLuxRef = useRef<number | null>(null);
   mockLuxRef.current = mockLux;
   const lightAlertRef = useRef<string | null>(null);
+  const lightNfcOkRef = useRef(false);
+  const [lightNfcOk, setLightNfcOk] = useState(false);
+  const confirmLightNfc = useCallback(() => {
+    lightNfcOkRef.current = true;
+    setLightNfcOk(true);
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -182,6 +199,8 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       setPersistentStatusState(p === null ? true : (p as boolean));
       setMorningAlarms((ma as MorningAlarm[]) ?? []);
       setMorningConfigState({ ...DEFAULT_MORNING_CONFIG, ...((mc as MorningConfig) ?? {}) });
+      const nc = await storage.getItem<NfcChip[]>(K_NFC, []);
+      setNfcChips((nc as NfcChip[]) ?? []);
       setLoading(false);
     })();
     isLightSensorAvailable().then(setLightSensorAvailable);
@@ -192,6 +211,43 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
     setMorningAlarms(next);
     storage.setItem(K_MORNING_ALARMS, next);
   }, []);
+
+  const addNfcChip = useCallback<AlarmContextValue["addNfcChip"]>(
+    async (name, chipUid) => {
+      const chip: NfcChip = { id: uid(), name: name.trim() || "CHIP", uid: chipUid, createdAt: Date.now() };
+      setNfcChips((prev) => {
+        const next = [...prev, chip];
+        storage.setItem(K_NFC, next);
+        return next;
+      });
+      addLog("SYSTEM", `NFC CHIP SAVED — ${chip.name.toUpperCase()}`);
+      return chip;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  const renameNfcChip = useCallback<AlarmContextValue["renameNfcChip"]>(
+    async (id, name) => {
+      setNfcChips((prev) => {
+        const next = prev.map((c) => (c.id === id ? { ...c, name: name.trim() || c.name } : c));
+        storage.setItem(K_NFC, next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const deleteNfcChip = useCallback<AlarmContextValue["deleteNfcChip"]>(
+    async (id) => {
+      setNfcChips((prev) => {
+        const next = prev.filter((c) => c.id !== id);
+        storage.setItem(K_NFC, next);
+        return next;
+      });
+    },
+    [],
+  );
 
   const addMorningAlarm = useCallback<AlarmContextValue["addMorningAlarm"]>(
     async (a) => {
@@ -710,13 +766,15 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       // currently-ringing alarm still in a dark window?
       if (lightAlertRef.current) {
         const cur = active.find((m) => m.id === lightAlertRef.current);
-        if (!cur || lux === null || lux >= threshold) {
-          const prev = lightAlertRef.current;
+        // Stacked dismissal: lights back on AND (if assigned) the NFC chip tapped.
+        const nfcOk = !cur?.nfcChipId || lightNfcOkRef.current;
+        if (!cur || ((lux === null || lux >= threshold) && nfcOk)) {
           lightAlertRef.current = null;
           setLightAlertId(null);
-          const reason = lux !== null && lux >= threshold ? `LIGHTS ON (${Math.round(lux)} LUX)` : "WINDOW ENDED";
+          lightNfcOkRef.current = false;
+          setLightNfcOk(false);
+          const reason = !cur ? "WINDOW ENDED" : `LIGHTS ON${cur.nfcChipId ? " + CHIP TAPPED" : ""}`;
           addLog("ENTRY", `${reason} — MORNING ALARM SILENCED`);
-          void prev;
         }
         return;
       }
@@ -726,6 +784,8 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
         if (target) {
           lightAlertRef.current = target.id;
           setLightAlertId(target.id);
+          lightNfcOkRef.current = false;
+          setLightNfcOk(false);
           addLog("EXIT", `LIGHTS OFF (${Math.round(lux)} LUX) — ${target.label ? target.label.toUpperCase() : "MORNING ALARM"}`);
           router.push({ pathname: "/light-ring", params: { id: target.id } });
         }
@@ -759,9 +819,10 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
         endMinute: m.endMinute,
         repeatDays: m.repeatDays,
         soundUri: m.customSoundUri,
+        nfcUid: m.nfcChipId ? nfcChips.find((c) => c.id === m.nfcChipId)?.uid : undefined,
       })),
     }).catch(() => {});
-  }, [loading, morningAlarms, morningConfig]);
+  }, [loading, morningAlarms, morningConfig, nfcChips]);
 
   // Always-on operational notification — shown even when NO alarm is enabled,
   // so the app keeps a persistent footprint and alarms trigger reliably.
@@ -785,6 +846,12 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       updateMorningAlarm,
       deleteMorningAlarm,
       toggleMorningAlarm,
+      nfcChips,
+      addNfcChip,
+      renameNfcChip,
+      deleteNfcChip,
+      lightNfcOk,
+      confirmLightNfc,
       morningConfig,
       setMorningConfig,
       lightLux: mockLux ?? lightLux,
@@ -827,6 +894,12 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       updateMorningAlarm,
       deleteMorningAlarm,
       toggleMorningAlarm,
+      nfcChips,
+      addNfcChip,
+      renameNfcChip,
+      deleteNfcChip,
+      lightNfcOk,
+      confirmLightNfc,
       morningConfig,
       setMorningConfig,
       lightLux,

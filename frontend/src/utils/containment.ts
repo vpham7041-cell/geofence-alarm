@@ -62,6 +62,9 @@ export interface MorningAlarm {
   // Custom alarm sound picked from device storage (persisted file:// / content:// URI)
   customSoundUri?: string;
   customSoundName?: string;
+  // Optional NFC dismissal: id of a saved NfcChip. When set, the ringing alarm
+  // only stops once BOTH the lights are back on AND the chip has been tapped.
+  nfcChipId?: string;
   createdAt: number;
 }
 
