@@ -13,6 +13,7 @@
       "bundleIdentifier": "com.emergent.geofencealarm.kjgru2",
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "Track your distance to alarm zones",
+        "NSAlarmKitUsageDescription": "Ring your alarms on time, even when locked",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "Trigger geofence alarms in the background",
         "UIBackgroundModes": [
           "location"

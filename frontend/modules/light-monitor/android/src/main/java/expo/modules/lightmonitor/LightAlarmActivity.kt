@@ -126,7 +126,7 @@ class LightAlarmActivity : Activity(), NfcAdapter.ReaderCallback {
 
   override fun onTagDiscovered(tag: Tag?) {
     val id = tag?.id ?: return
-    val hex = id.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, "0") }
+    val hex = id.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
     LightMonitorService.reportNfcUid(hex)
   }
 
