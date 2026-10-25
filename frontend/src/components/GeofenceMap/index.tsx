@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { StyleProp, StyleSheet, View, ViewStyle, Pressable } from "react-native";
 import { ImageBackground } from "expo-image";
+import { WebView } from "react-native-webview";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import circle from "@turf/circle";
 import { COLORS, FONT_SIZE, IMAGES, SPACING } from "@/src/theme/tokens";
@@ -22,8 +23,8 @@ const IS_EXPO_GO =
 const TOKEN = process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN;
 
 // @rnmapbox/maps is a native module — it is NOT present in Expo Go. Load it only
-// in a real dev/production build, otherwise fall back to the radar placeholder so
-// the screen never crashes.
+// in a real dev/production build, otherwise fall back to the WebView street map
+// so the screen never crashes and always shows real streets.
 let Mapbox: any;
 if (!IS_EXPO_GO && TOKEN) {
   try {
@@ -49,7 +50,7 @@ export default function GeofenceMap({
 }: Props) {
   if (!Mapbox) {
     return (
-      <Fallback latitude={latitude} longitude={longitude} radius={radius} interactive={interactive} onChangeCoordinate={onChangeCoordinate} style={style} />
+      <StreetMap latitude={latitude} longitude={longitude} radius={radius} interactive={interactive} onChangeCoordinate={onChangeCoordinate} style={style} />
     );
   }
 
@@ -71,6 +72,8 @@ export default function GeofenceMap({
         style={StyleSheet.absoluteFill}
         styleURL={M.StyleURL.Dark}
         onPress={handlePress}
+        zoomEnabled
+        scrollEnabled
         logoEnabled={false}
         attributionEnabled={false}
         scaleBarEnabled={false}
@@ -101,7 +104,143 @@ export default function GeofenceMap({
   );
 }
 
-function Fallback({ latitude, longitude, radius, interactive, onChangeCoordinate, style }: Props) {
+// Street map fallback (Leaflet + OpenStreetMap/CARTO dark tiles in a WebView).
+// Needs no API key, unlike Mapbox — this is what renders when no Mapbox token
+// is baked into the build. Tap the map or drag the pin to move the zone.
+function streetMapHtml(latitude: number, longitude: number, radius: number, interactive: boolean): string {
+  const zoom = zoomForRadius(radius);
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<style>
+  html, body, #map { height: 100%; margin: 0; padding: 0; background: #0D1117; }
+  .leaflet-container { background: #0D1117; font-family: monospace; }
+  .leaflet-control-attribution { background: rgba(13,17,23,0.75) !important; color: #5B6470 !important; font-size: 8px !important; padding: 0 4px; }
+  .leaflet-control-attribution a { color: #5B6470 !important; }
+  .pin { width: 26px; height: 26px; border: 2px solid #00FF66; border-radius: 50%; background: rgba(0,255,102,0.10); display: flex; align-items: center; justify-content: center; }
+  .pin-dot { width: 8px; height: 8px; border-radius: 50%; background: #00FF66; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<script>
+  var INTERACTIVE = ${interactive ? "true" : "false"};
+  var currentRadius = ${radius};
+  function zoomForRadius(r) {
+    var z = 15 - Math.log2(Math.max(r, 50) / 120);
+    return Math.max(9, Math.min(16, z));
+  }
+  var map = L.map('map', {
+    zoomControl: false,
+    dragging: INTERACTIVE,
+    scrollWheelZoom: INTERACTIVE,
+    doubleClickZoom: INTERACTIVE,
+    boxZoom: false,
+    keyboard: false,
+    tap: true
+  }).setView([${latitude}, ${longitude}], ${zoom});
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    maxZoom: 19,
+    subdomains: 'abcd',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+  }).addTo(map);
+  var zone = L.circle([${latitude}, ${longitude}], {
+    radius: ${radius},
+    color: '#00FF66',
+    weight: 2,
+    fillColor: '#00FF66',
+    fillOpacity: 0.12
+  }).addTo(map);
+  var pinIcon = L.divIcon({ className: '', html: '<div class="pin"><div class="pin-dot"></div></div>', iconSize: [26, 26], iconAnchor: [13, 13] });
+  var marker = L.marker([${latitude}, ${longitude}], { icon: pinIcon, draggable: INTERACTIVE, keyboard: false }).addTo(map);
+  function send(lat, lng) {
+    if (window.ReactNativeWebView) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ latitude: lat, longitude: lng }));
+    }
+  }
+  function moveZone(lat, lng) {
+    zone.setLatLng([lat, lng]);
+    marker.setLatLng([lat, lng]);
+  }
+  if (INTERACTIVE) {
+    map.on('click', function (e) { moveZone(e.latlng.lat, e.latlng.lng); send(e.latlng.lat, e.latlng.lng); });
+    marker.on('dragend', function () { var p = marker.getLatLng(); zone.setLatLng(p); send(p.lat, p.lng); });
+  }
+  window.__setView = function (lat, lng, r) {
+    moveZone(lat, lng);
+    if (r !== currentRadius) {
+      currentRadius = r;
+      zone.setRadius(r);
+      map.setView([lat, lng], zoomForRadius(r));
+    }
+  };
+</script>
+</body>
+</html>`;
+}
+
+function StreetMap({ latitude, longitude, radius, interactive = false, onChangeCoordinate, style }: Props) {
+  const webRef = useRef<WebView>(null);
+  const [failed, setFailed] = useState(false);
+  const firstRender = useRef(true);
+
+  const html = useMemo(
+    () => streetMapHtml(latitude, longitude, radius, interactive),
+    // HTML is built once with the initial position; later prop changes are
+    // pushed into the page via __setView so the map never reloads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    webRef.current?.injectJavaScript(
+      `window.__setView && window.__setView(${latitude}, ${longitude}, ${radius}); true;`
+    );
+  }, [latitude, longitude, radius]);
+
+  if (failed) {
+    return (
+      <RadarFallback latitude={latitude} longitude={longitude} radius={radius} interactive={interactive} onChangeCoordinate={onChangeCoordinate} style={style} />
+    );
+  }
+
+  return (
+    <View style={[styles.wrap, style]} testID="geofence-map">
+      <WebView
+        ref={webRef}
+        source={{ html }}
+        originWhitelist={["*"]}
+        javaScriptEnabled
+        scrollEnabled={false}
+        onMessage={(e) => {
+          try {
+            const d = JSON.parse(e.nativeEvent.data);
+            if (typeof d.latitude === "number" && typeof d.longitude === "number") {
+              onChangeCoordinate?.({ latitude: d.latitude, longitude: d.longitude });
+            }
+          } catch {}
+        }}
+        onError={() => setFailed(true)}
+        onHttpError={() => setFailed(true)}
+        style={styles.web}
+      />
+      <View style={styles.readout} pointerEvents="none">
+        <Mono size={FONT_SIZE.sm} color={COLORS.brand}>◉ TARGET {formatCoord({ latitude, longitude })}</Mono>
+        <Mono size={FONT_SIZE.sm} color={COLORS.onSurfaceSecondary}>RADIUS {radius}M · STREET MAP{interactive ? " — TAP OR DRAG PIN" : ""}</Mono>
+      </View>
+    </View>
+  );
+}
+
+function RadarFallback({ latitude, longitude, radius, interactive, onChangeCoordinate, style }: Props) {
   return (
     <View style={[styles.wrap, style]} testID="geofence-map">
       <ImageBackground source={{ uri: IMAGES.radarTexture }} style={StyleSheet.absoluteFill} contentFit="cover">
@@ -131,6 +270,7 @@ function Fallback({ latitude, longitude, radius, interactive, onChangeCoordinate
 
 const styles = StyleSheet.create({
   wrap: { overflow: "hidden", backgroundColor: COLORS.surface },
+  web: { flex: 1, backgroundColor: COLORS.surface },
   crosshair: { width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: COLORS.brand, alignItems: "center", justifyContent: "center" },
   crossDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.brand },
   reticle: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center" },
