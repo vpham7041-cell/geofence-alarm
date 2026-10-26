@@ -29,6 +29,20 @@
       android:turnScreenOn="true"
       android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
 
+    <!-- Uninstall Guard: while this device admin is active, Android refuses a
+         normal uninstall. Deactivation only happens from inside the app. -->
+    <receiver
+      android:name="expo.modules.lightmonitor.UninstallGuardReceiver"
+      android:permission="android.permission.BIND_DEVICE_ADMIN"
+      android:exported="false">
+      <meta-data
+        android:name="android.app.device_admin"
+        android:resource="@xml/device_admin_policies" />
+      <intent-filter>
+        <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+      </intent-filter>
+    </receiver>
+
     <receiver
       android:name="expo.modules.lightmonitor.BootReceiver"
       android:exported="true">
