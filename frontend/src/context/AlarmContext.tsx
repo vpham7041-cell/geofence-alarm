@@ -17,7 +17,11 @@ import { nativeAlarm } from "@/src/utils/nativeAlarm";
 import { haversine, Coord } from "@/src/utils/geo";
 import { isWindowActive, isMorningWindowActive, isMorningLockActive, MorningAlarm, MorningConfig, DEFAULT_MORNING_CONFIG } from "@/src/utils/containment";
 import { subscribeLux, isLightSensorAvailable } from "@/src/utils/lightSensor";
-import LightMonitor from "@/modules/light-monitor";
+import LightMonitor, {
+  isUninstallGuardActive as nativeGuardIsActive,
+  requestUninstallGuard as nativeGuardRequest,
+  removeUninstallGuard as nativeGuardRemove,
+} from "@/modules/light-monitor";
 import { Alarm, LogEvent, LogType, Zone, NfcChip } from "@/src/types";
 
 const K_ALARMS = "am.alarms";
@@ -27,6 +31,7 @@ const K_PERSIST = "am.persistentStatus";
 const K_MORNING_ALARMS = "am.morningAlarms";
 const K_MORNING_CFG = "am.morningConfig";
 const K_NFC = "am.nfcChips";
+const K_GUARD_LOCK = "am.guardLockUntil";
 
 // expo-notifications is intentionally NOT statically imported. On Android inside
 // Expo Go (SDK 53+) the module logs a prominent "push notifications removed from
@@ -129,6 +134,19 @@ interface AlarmContextValue {
   stopLocationWatch: () => void;
   persistentStatus: boolean;
   setPersistentStatus: (on: boolean) => void;
+  // Uninstall Guard (Android Device Admin): while active, Android refuses a
+  // normal uninstall. The app refuses to turn it off while an alarm is
+  // ringing, any commitment lock / morning window is active, or a guard
+  // time-lock is running.
+  uninstallGuardActive: boolean;
+  guardLockUntil: number | undefined;
+  // Launches the system device-admin screen. If lockHours is given, the guard
+  // time-lock is set immediately with that pick (activation is one tap away).
+  turnOnUninstallGuard: (lockHours?: number) => Promise<boolean>;
+  // Sets / extends the guard time-lock (extend-only, like alarm lockUntil).
+  lockUninstallGuard: (hours: number) => void;
+  // Removes the admin. Resolves false when a lock/alarm blocks it.
+  turnOffUninstallGuard: () => Promise<boolean>;
 }
 
 const Ctx = createContext<AlarmContextValue | null>(null);
@@ -158,8 +176,11 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   >("undetermined");
   const [canAskAgain, setCanAskAgain] = useState(true);
   const [persistentStatus, setPersistentStatusState] = useState(true);
+  const [uninstallGuardActive, setUninstallGuardActive] = useState(false);
+  const [guardLockUntil, setGuardLockUntilState] = useState<number | undefined>(undefined);
 
   const alarmsRef = useRef<Alarm[]>([]);
+  const guardLockUntilRef = useRef<number | undefined>(undefined);
   alarmsRef.current = alarms;
   const zonesRef = useRef<Zone[]>([]);
   zonesRef.current = zones;
@@ -201,6 +222,11 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       setMorningConfigState({ ...DEFAULT_MORNING_CONFIG, ...((mc as MorningConfig) ?? {}) });
       const nc = await storage.getItem<NfcChip[]>(K_NFC, []);
       setNfcChips((nc as NfcChip[]) ?? []);
+      const gl = await storage.getItem<number>(K_GUARD_LOCK, 0);
+      if (gl && (gl as number) > 0) {
+        guardLockUntilRef.current = gl as number;
+        setGuardLockUntilState(gl as number);
+      }
       setLoading(false);
     })();
     isLightSensorAvailable().then(setLightSensorAvailable);
@@ -648,6 +674,139 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
     storage.setItem(K_PERSIST, on);
   }, []);
 
+  // ---- Uninstall Guard (Android Device Admin) ----
+  // Admin status lives in Android, not in our storage, so it is refreshed from
+  // the native side: on mount, whenever the app returns to the foreground (the
+  // user flips it on the system consent screen, outside the app), and on the
+  // 2s tick below. The guard time-lock (guardLockUntil) follows the exact
+  // pattern the alarm commitment locks use: an absolute epoch-ms deadline,
+  // extend-only, auto-released by a periodic sweep.
+  const refreshGuardActive = useCallback(() => {
+    let active = false;
+    try {
+      active = !!nativeGuardIsActive();
+    } catch {
+      active = false;
+    }
+    setUninstallGuardActive(active);
+    return active;
+  }, []);
+
+  const persistGuardLock = useCallback((until: number | undefined) => {
+    guardLockUntilRef.current = until;
+    setGuardLockUntilState(until);
+    if (until) storage.setItem(K_GUARD_LOCK, until);
+    else storage.removeItem(K_GUARD_LOCK);
+  }, []);
+
+  const lockUninstallGuard = useCallback<AlarmContextValue["lockUninstallGuard"]>(
+    (hours) => {
+      if (!hours || hours <= 0) return;
+      // Extend-only: the deadline can move later, never earlier.
+      const until = Math.max(guardLockUntilRef.current ?? 0, Date.now() + hours * 3600000);
+      persistGuardLock(until);
+      addLog("SYSTEM", `UNINSTALL GUARD LOCKED :: +${hours}H — OFF SWITCH DEAD UNTIL TIMER ENDS`);
+    },
+    [addLog, persistGuardLock],
+  );
+
+  const turnOnUninstallGuard = useCallback<AlarmContextValue["turnOnUninstallGuard"]>(
+    async (lockHours) => {
+      let launched = false;
+      try {
+        launched = !!nativeGuardRequest();
+      } catch {
+        launched = false;
+      }
+      // The time-lock is set immediately with the pick, before the user taps
+      // ACTIVATE on the system screen: activation is one tap away, and a lock
+      // that only started after he wandered back into the app would leave a
+      // gap where the guard could still be dropped. The native-active flag
+      // catches up via the refresh tick when he returns.
+      if (lockHours) lockUninstallGuard(lockHours);
+      if (launched) addLog("SYSTEM", "UNINSTALL GUARD ACTIVATION REQUESTED");
+      else addLog("SYSTEM", "UNINSTALL GUARD UNAVAILABLE IN THIS BUILD");
+      refreshGuardActive();
+      return launched;
+    },
+    [addLog, lockUninstallGuard, refreshGuardActive],
+  );
+
+  const turnOffUninstallGuard = useCallback<AlarmContextValue["turnOffUninstallGuard"]>(
+    async () => {
+      const now = Date.now();
+      // 1) Guard time-lock still running — off switch is dead, period.
+      if ((guardLockUntilRef.current ?? 0) > now) {
+        addLog("SYSTEM", "UNINSTALL GUARD LOCKED — CANNOT TURN OFF UNTIL TIMER ENDS");
+        return false;
+      }
+      // 2) Any geofence alarm committed (locked until its deadline).
+      if (alarmsRef.current.some((a) => a.locked && (a.lockUntil ?? 0) > now)) {
+        addLog("SYSTEM", "ALARM LOCK ACTIVE — UNINSTALL GUARD CANNOT BE TURNED OFF");
+        return false;
+      }
+      // 3) Any geofence alarm inside its containment window, or one of the
+      //    monitors actively ringing right now.
+      if (
+        alarmsRef.current.some((a) => a.enabled && isWindowActive(a, new Date())) ||
+        containmentAlertRef.current ||
+        lightAlertRef.current
+      ) {
+        addLog("SYSTEM", "ALARM RINGING / WINDOW ACTIVE — UNINSTALL GUARD CANNOT BE TURNED OFF");
+        return false;
+      }
+      // 4) Any morning / light alarm in its time slot or timer-locked.
+      if (morningLightRef.current.some((m) => isMorningLockActive(m))) {
+        addLog("SYSTEM", "MORNING ALARM ACTIVE — UNINSTALL GUARD CANNOT BE TURNED OFF");
+        return false;
+      }
+      // Nothing blocks it. If the admin isn't actually on, just clear any
+      // stale lock and report success — there is nothing to remove.
+      if (!refreshGuardActive()) {
+        persistGuardLock(undefined);
+        addLog("DISARMED", "UNINSTALL GUARD OFF");
+        return true;
+      }
+      let removed = false;
+      try {
+        removed = !!nativeGuardRemove();
+      } catch {
+        removed = false;
+      }
+      if (removed) {
+        persistGuardLock(undefined);
+        addLog("DISARMED", "UNINSTALL GUARD OFF — APP CAN BE UNINSTALLED");
+      } else {
+        addLog("SYSTEM", "UNINSTALL GUARD — COULD NOT REMOVE ADMIN");
+      }
+      refreshGuardActive();
+      return removed;
+    },
+    [addLog, persistGuardLock, refreshGuardActive],
+  );
+
+  // Guard upkeep: keep the native admin flag fresh and auto-release an
+  // expired guard time-lock. When the lock expires the guard itself stays
+  // ON — only the off switch starts working again.
+  useEffect(() => {
+    refreshGuardActive();
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "active") refreshGuardActive();
+    });
+    const iv = setInterval(() => {
+      refreshGuardActive();
+      const until = guardLockUntilRef.current;
+      if (until && Date.now() >= until) {
+        persistGuardLock(undefined);
+        addLog("DISARMED", "UNINSTALL GUARD LOCK EXPIRED — OFF SWITCH UNLOCKED");
+      }
+    }, 2000);
+    return () => {
+      sub.remove();
+      clearInterval(iv);
+    };
+  }, [refreshGuardActive, persistGuardLock, addLog]);
+
   // Auto-release expired commitment locks. Runs every second but only writes
   // when a lock actually crosses its deadline.
   useEffect(() => {
@@ -883,6 +1042,11 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       stopLocationWatch,
       persistentStatus,
       setPersistentStatus,
+      uninstallGuardActive,
+      guardLockUntil,
+      turnOnUninstallGuard,
+      lockUninstallGuard,
+      turnOffUninstallGuard,
     }),
     [
       loading,
@@ -931,6 +1095,11 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       stopLocationWatch,
       persistentStatus,
       setPersistentStatus,
+      uninstallGuardActive,
+      guardLockUntil,
+      turnOnUninstallGuard,
+      lockUninstallGuard,
+      turnOffUninstallGuard,
     ],
   );
 
