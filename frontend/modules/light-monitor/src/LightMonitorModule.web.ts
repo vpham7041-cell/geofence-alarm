@@ -7,4 +7,14 @@ export default {
   isAvailable(): boolean {
     return false;
   },
+  // Uninstall Guard is Android-only — no-ops on web.
+  isUninstallGuardActive(): boolean {
+    return false;
+  },
+  requestUninstallGuard(): boolean {
+    return false;
+  },
+  removeUninstallGuard(): boolean {
+    return false;
+  },
 };

@@ -26,4 +26,30 @@ export default {
       return false;
     }
   },
+  // Uninstall Guard (Device Admin) — synchronous native calls. All return
+  // false when the native module is missing (Expo Go) or the call fails.
+  isUninstallGuardActive(): boolean {
+    try {
+      return Native ? !!Native.isUninstallGuardActive() : false;
+    } catch {
+      return false;
+    }
+  },
+  // Launches Android's device-admin activation screen; true = screen launched
+  // (or already active). The result is async — re-read isUninstallGuardActive.
+  requestUninstallGuard(): boolean {
+    try {
+      return Native ? !!Native.requestUninstallGuard() : false;
+    } catch {
+      return false;
+    }
+  },
+  // Removes our own device-admin status; true = was active and now removed.
+  removeUninstallGuard(): boolean {
+    try {
+      return Native ? !!Native.removeUninstallGuard() : false;
+    } catch {
+      return false;
+    }
+  },
 };
