@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Minimal device-admin declaration for the Uninstall Guard. The guard relies
+     on admin *status* (an active admin can't be uninstalled directly), not on
+     enforcing any policy, so only the smallest valid policy set is declared. -->
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-policies>
+    <force-lock />
+  </uses-policies>
+</device-admin>
