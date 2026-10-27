@@ -106,7 +106,9 @@ interface AlarmContextValue {
   confirmLightNfc: () => void;
   morningConfig: MorningConfig;
   setMorningConfig: (patch: Partial<MorningConfig>) => void;
-  lightLux: number | null;
+  lightLux: number | null;   
+    /** Raw ambient-light sensor reading (never the diagnostic mock). Powers the calibration readout. */   
+    sensorLux: number | null;
   lightSensorAvailable: boolean;
   lightAlertId: string | null;
   mockLux: number | null;
@@ -167,7 +169,8 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   const [morningAlarms, setMorningAlarms] = useState<MorningAlarm[]>([]);
   const [nfcChips, setNfcChips] = useState<NfcChip[]>([]);
   const [morningConfig, setMorningConfigState] = useState<MorningConfig>(DEFAULT_MORNING_CONFIG);
-  const [lightLux, setLightLux] = useState<number | null>(null);
+  const [lightLux, setLightLux] = useState<number | null>(null); 
+    const [sensorLux, setSensorLux] = useState<number | null>(null);
   const [lightSensorAvailable, setLightSensorAvailable] = useState(false);
   const [lightAlertId, setLightAlertId] = useState<string | null>(null);
   const [mockLux, setMockLuxState] = useState<number | null>(null);
@@ -897,21 +900,19 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   }, [loading, addLog]);
 
   // ---- morning light alarms ----
-  // Subscribe to the ambient light sensor while any morning alarm is enabled
-  // (also powers the live lux readout). Foreground-only for now.
-  useEffect(() => {
-    const anyEnabled = morningAlarms.some((m) => m.enabled);
-    if (!anyEnabled) {
-      luxRef.current = null;
-      setLightLux(null);
-      return;
-    }
-    const unsub = subscribeLux((lx) => {
+  // Ambient light sensor: ALWAYS subscribed while the app is in the
+  // foreground, so the calibration screen's live readout is genuinely live
+  // (previously it only subscribed while a morning alarm was enabled, which
+  // left the calibration screen showing nothing but the diagnostic mock).
+  // The sensor is cheap; background sampling is the native service's job.
+  useEffect(() =    
+            const unsub = subscribeLux((lx) => {
       luxRef.current = lx;
-      setLightLux(lx);
-    }, 1000);
+      setLightLux(lx); 
+    setSensorLux(lx);
+    }, 500);
     return unsub;
-  }, [morningAlarms]);
+  }, []);
 
   // Monitor: for each enabled morning alarm whose window is active, if the room
   // is darker than the calibrated threshold, ring until the lights come back on.
@@ -1016,7 +1017,8 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       confirmLightNfc,
       morningConfig,
       setMorningConfig,
-      lightLux: mockLux ?? lightLux,
+      lightLux: mockLux ?? lightLux, 
+            sensorLux,
       lightSensorAvailable,
       lightAlertId,
       mockLux,
@@ -1069,7 +1071,8 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       confirmLightNfc,
       morningConfig,
       setMorningConfig,
-      lightLux,
+      lightLux, 
+            sensorLux,
       mockLux,
       lightSensorAvailable,
       lightAlertId,
