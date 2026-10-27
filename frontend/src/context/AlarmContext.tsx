@@ -905,7 +905,7 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   // (previously it only subscribed while a morning alarm was enabled, which
   // left the calibration screen showing nothing but the diagnostic mock).
   // The sensor is cheap; background sampling is the native service's job.
-  useEffect(() =    
+  useEffect(() => {
             const unsub = subscribeLux((lx) => {
       luxRef.current = lx;
       setLightLux(lx); 
