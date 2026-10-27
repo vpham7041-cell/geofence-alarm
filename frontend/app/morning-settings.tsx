@@ -2,6 +2,7 @@ import React from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { router } from "expo-router";
+import Constants from "expo-constants";
 import Slider from "@react-native-community/slider";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -12,10 +13,12 @@ import { useAlarms } from "@/src/context/AlarmContext";
 
 export default function MorningSettings() {
   const insets = useSafeAreaInsets();
-  const { morningConfig, setMorningConfig, lightLux, lightSensorAvailable, mockLux, setMockLux, nfcChips } = useAlarms();
+  const { morningConfig, setMorningConfig, sensorLux, lightSensorAvailable, mockLux, setMockLux, nfcChips } = useAlarms();
 
   const threshold = morningConfig.thresholdLux;
-  const lux = lightLux;
+  // The calibration readout is ALWAYS the real sensor — the diagnostic mock
+  // further down only steers alarm logic, never this display.
+  const lux = sensorLux;
   const isDark = lux !== null && lux < threshold;
 
   return (
@@ -64,7 +67,7 @@ export default function MorningSettings() {
               <Display testID="lux-value" size={FONT_SIZE["3xl"]} weight="bold" color={isDark ? COLORS.error : COLORS.brand}>
                 {lux === null ? "--" : `${Math.round(lux)}`}
               </Display>
-              <Mono size={10} color={COLORS.onSurfaceSecondary}>LUX{mockLux !== null ? " (SIM)" : ""}</Mono>
+              <Mono size={10} color={COLORS.onSurfaceSecondary}>LUX · LIVE</Mono>
             </View>
             <View style={[styles.chip, { borderColor: isDark ? COLORS.error : COLORS.brand }]}>
               <MaterialCommunityIcons name={isDark ? "lightbulb-off" : "lightbulb-on"} size={16} color={isDark ? COLORS.error : COLORS.brand} />
@@ -103,9 +106,11 @@ export default function MorningSettings() {
               thumbColor={morningConfig.wakeToSample ? COLORS.brand : COLORS.onSurfaceSecondary}
             />
           </View>
-          <Mono size={10} color={COLORS.warning}>
-            {"⚠ BACKGROUND MONITORING RUNS ONLY ON AN INSTALLED ANDROID BUILD, NOT IN PREVIEW/EXPO GO."}
-          </Mono>
+          {Constants.appOwnership === "expo" && (
+            <Mono size={10} color={COLORS.warning}>
+              {"⚠ BACKGROUND MONITORING RUNS ONLY ON AN INSTALLED ANDROID BUILD, NOT IN PREVIEW/EXPO GO."}
+            </Mono>
+          )}
         </View>
 
         {/* NFC chips */}
@@ -126,6 +131,11 @@ export default function MorningSettings() {
           <Mono size={10} color={COLORS.onSurfaceSecondary} style={{ marginBottom: SPACING.sm }}>
             {"// SIMULATE A READING (ONLY FIRES AN ALARM DURING ITS WINDOW)"}
           </Mono>
+          {mockLux !== null && (
+            <Mono size={10} color={COLORS.warning} weight="bold" style={{ marginBottom: SPACING.sm }}>
+              {`⚠ SIMULATION ACTIVE FOR ALARMS (${Math.round(mockLux)} LUX) — THE LIVE READING ABOVE STAYS REAL. TAP "USE SENSOR" TO CLEAR.`}
+            </Mono>
+          )}
           <View style={styles.rowGap}>
             <TestBtn testID="sim-dark" label="FORCE DARK" color={COLORS.error} onPress={() => setMockLux(0)} />
             <TestBtn testID="sim-lit" label="FORCE LIT" color={COLORS.brand} onPress={() => setMockLux(400)} />
