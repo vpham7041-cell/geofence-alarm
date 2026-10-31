@@ -31,6 +31,7 @@ export default function Ring() {
     snoozeAlarm,
     toggleAlarm,
     releaseLock,
+    addLog,
     distanceTo,
     isDismissSatisfied,
     startLocationWatch,
@@ -86,6 +87,10 @@ export default function Ring() {
   // inside the zone (or the window ended). Only arms after the alert is active
   // so the first mount never pops prematurely.
   const armedRef = useRef(false);
+  // Auto-dismiss (battery redesign): the effect below fires handleDismiss
+  // through this ref so it can be declared before handleDismiss exists.
+  const handleDismissRef = useRef<() => void>(() => {});
+  const autoDismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (!isContain || preview || !alarm) return;
     if (containmentAlertId === alarm.id) {
@@ -112,6 +117,25 @@ export default function Ring() {
   useEffect(() => {
     if (!loading && alarm === undefined && params.alarmId) router.back();
   }, [loading, alarm, params.alarmId]);
+
+  // Geofence alarms dismiss THEMSELVES (battery redesign): once the full
+  // dismissal condition — zone condition met, plus the NFC chip tap when a
+  // chip is assigned — holds steady for 3 seconds, the alarm stops on its
+  // own and location tracking shuts off with it. No tap needed. (Zone-lock
+  // rings already auto-close on re-entry above; previews never auto-dismiss.)
+  useEffect(() => {
+    if (!geo || preview || !alarm) return;
+    const conditionMet = satisfied && (!alarm.nfcChipId || nfcOk);
+    if (!conditionMet) return;
+    autoDismissTimer.current = setTimeout(() => {
+      addLog("DISMISS", "AUTO-DISMISS — ZONE CONDITION MET");
+      handleDismissRef.current();
+    }, 3000);
+    return () => {
+      if (autoDismissTimer.current) clearTimeout(autoDismissTimer.current);
+      autoDismissTimer.current = null;
+    };
+  }, [geo, preview, alarm, satisfied, nfcOk, addLog]);
 
   const iconStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
   const borderStyle = useAnimatedStyle(() => ({ opacity: warn ? 0.35 + flash.value * 0.65 : 0 }));
@@ -157,6 +181,9 @@ export default function Ring() {
     toast(preview ? "PREVIEW ENDED" : "ALARM DISMISSED", "success");
     router.dismissAll?.();
     router.replace("/ops");
+  };
+  handleDismissRef.current = () => {
+    void handleDismiss();
   };
 
   const handleSnooze = async () => {
