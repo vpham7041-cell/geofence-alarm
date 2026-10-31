@@ -16,6 +16,7 @@ import { storage } from "@/src/utils/storage";
 import { nativeAlarm } from "@/src/utils/nativeAlarm";
 import { haversine, Coord } from "@/src/utils/geo";
 import { isWindowActive, isMorningWindowActive, isMorningLockActive, MorningAlarm, MorningConfig, DEFAULT_MORNING_CONFIG } from "@/src/utils/containment";
+import { getLocationDemand, nextFireTime, GEO_WARMUP_LEAD_MS, GEO_RING_HOLD_MS } from "@/src/utils/monitoringWindows";
 import { subscribeLux, isLightSensorAvailable } from "@/src/utils/lightSensor";
 import LightMonitor, {
   isUninstallGuardActive as nativeGuardIsActive,
@@ -106,9 +107,9 @@ interface AlarmContextValue {
   confirmLightNfc: () => void;
   morningConfig: MorningConfig;
   setMorningConfig: (patch: Partial<MorningConfig>) => void;
-  lightLux: number | null;   
-    /** Raw ambient-light sensor reading (never the diagnostic mock). Powers the calibration readout. */   
-    sensorLux: number | null;
+  lightLux: number | null;
+  /** Raw ambient-light sensor reading (never the diagnostic mock). Powers the calibration readout. */
+  sensorLux: number | null;
   lightSensorAvailable: boolean;
   lightAlertId: string | null;
   mockLux: number | null;
@@ -169,8 +170,8 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   const [morningAlarms, setMorningAlarms] = useState<MorningAlarm[]>([]);
   const [nfcChips, setNfcChips] = useState<NfcChip[]>([]);
   const [morningConfig, setMorningConfigState] = useState<MorningConfig>(DEFAULT_MORNING_CONFIG);
-  const [lightLux, setLightLux] = useState<number | null>(null); 
-    const [sensorLux, setSensorLux] = useState<number | null>(null);
+  const [lightLux, setLightLux] = useState<number | null>(null);
+  const [sensorLux, setSensorLux] = useState<number | null>(null);
   const [lightSensorAvailable, setLightSensorAvailable] = useState(false);
   const [lightAlertId, setLightAlertId] = useState<string | null>(null);
   const [mockLux, setMockLuxState] = useState<number | null>(null);
@@ -191,7 +192,10 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   const webWatchId = useRef<number | null>(null);
   const effectivePositionRef = useRef<Coord | null>(null);
   const containmentAlertRef = useRef<string | null>(null);
-  const containmentWatchRef = useRef<boolean>(false);
+  // Location demand engine (battery redesign): true while the engine itself
+  // owns the GPS watch, plus the warm-up hand-off hold deadline (see engine).
+  const engineWatchRef = useRef<boolean>(false);
+  const warmHoldUntilRef = useRef<number>(0);
   const morningLightRef = useRef<MorningAlarm[]>([]);
   morningLightRef.current = morningAlarms;
   const morningConfigRef = useRef<MorningConfig>(DEFAULT_MORNING_CONFIG);
@@ -441,6 +445,8 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   }, [addLog, requestPermission]);
 
   const stopLocationWatch = useCallback(() => {
+    // Whoever stops the watch, the demand engine no longer owns it.
+    engineWatchRef.current = false;
     if (watcher.current) {
       watcher.current.remove();
       watcher.current = null;
@@ -834,10 +840,16 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(iv);
   }, [loading, persistAlarms, addLog]);
 
-  // ---- containment ("stay-in-zone") monitor ----
-  // While a containment window is active, keep location live and ring whenever
-  // the user is OUTSIDE the zone. Silences automatically on re-entry; re-arms on
-  // the next breach. The lock releases on its own at the window end (lockUntil).
+  // ---- location demand engine + containment ("stay-in-zone") monitor ----
+  // Battery redesign (v1.2.0): GPS runs ONLY while getLocationDemand says so —
+  // inside a zone-lock window, or in the 5 minutes before a geofence alarm
+  // rings. The only constant background work here is ONE timer aimed at the
+  // next moment demand flips (window open/close, warm-up start); while
+  // tracking is on, a 2s tick re-checks zone-lock breaches against the live
+  // fix. The moment demand ends, the watch is torn down and location checks
+  // stop completely. While a containment window is active the monitor rings
+  // whenever the user is OUTSIDE the zone, silences automatically on
+  // re-entry, and re-arms on the next breach.
   useEffect(() => {
     if (loading) return;
     const inside = (a: Alarm, pos: Coord): boolean => {
@@ -851,22 +863,15 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
         setContainmentAlertId(null);
       }
     };
-    const tick = () => {
+    // Zone-lock breach check — only ever called while tracking is on.
+    const checkContainment = () => {
       const now = new Date();
       const active = alarmsRef.current.filter(
         (a) => a.enabled && a.kind === "containment" && isWindowActive(a, now),
       );
       if (active.length === 0) {
         clearAlert();
-        if (containmentWatchRef.current) {
-          containmentWatchRef.current = false;
-          stopLocationWatchRef.current?.();
-        }
         return;
-      }
-      if (!containmentWatchRef.current) {
-        containmentWatchRef.current = true;
-        startLocationWatchRef.current?.();
       }
       const pos = effectivePositionRef.current;
       if (!pos) return; // wait for a fix before deciding
@@ -893,11 +898,77 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
         clearAlert();
       }
     };
-    tick();
-    const iv = setInterval(tick, 2000);
-    return () => clearInterval(iv);
+
+    let wakeTimer: ReturnType<typeof setTimeout> | null = null;
+    let breachIv: ReturnType<typeof setInterval> | null = null;
+    const evaluate = () => {
+      const nowMs = Date.now();
+      const demand = getLocationDemand(alarmsRef.current, new Date(nowMs));
+      if (demand.tracking) {
+        if (!engineWatchRef.current) {
+          engineWatchRef.current = true;
+          startLocationWatchRef.current?.();
+        }
+        // Remember the hand-off hold for any geofence alarm INSIDE its
+        // warm-up right now, so the ring screen inherits a live watch at
+        // the ring (see the demand-over branch below).
+        for (const a of alarmsRef.current) {
+          if (!a.enabled || a.kind === "containment" || a.dismissMode !== "geofence")
+            continue;
+          const fire = nextFireTime(a, new Date(nowMs));
+          if (
+            fire !== null &&
+            fire - GEO_WARMUP_LEAD_MS <= nowMs &&
+            nowMs < fire
+          ) {
+            warmHoldUntilRef.current = Math.max(
+              warmHoldUntilRef.current,
+              fire + GEO_RING_HOLD_MS,
+            );
+          }
+        }
+        checkContainment();
+        if (!breachIv) breachIv = setInterval(checkContainment, 2000);
+      } else {
+        if (breachIv) {
+          clearInterval(breachIv);
+          breachIv = null;
+        }
+        clearAlert();
+        if (!engineWatchRef.current) warmHoldUntilRef.current = 0; // stale hold hygiene
+        if (engineWatchRef.current && nowMs >= warmHoldUntilRef.current) {
+          // Demand is over and no ring hand-off is pending: GPS off, fully.
+          // (Dismissal also stops the watch via the ring screen itself.)
+          engineWatchRef.current = false;
+          stopLocationWatchRef.current?.();
+        }
+      }
+      // Sleep until the next moment demand can flip — the clock watch.
+      let nextAt = demand.nextChangeAt;
+      if (engineWatchRef.current && warmHoldUntilRef.current > nowMs) {
+        nextAt =
+          nextAt === null
+            ? warmHoldUntilRef.current
+            : Math.min(nextAt, warmHoldUntilRef.current);
+      }
+      if (wakeTimer) clearTimeout(wakeTimer);
+      wakeTimer = null;
+      if (nextAt !== null) {
+        const delay = Math.min(Math.max(nextAt - nowMs, 250), 2147483647);
+        wakeTimer = setTimeout(evaluate, delay);
+      }
+    };
+    evaluate();
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "active") evaluate();
+    });
+    return () => {
+      sub.remove();
+      if (wakeTimer) clearTimeout(wakeTimer);
+      if (breachIv) clearInterval(breachIv);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, addLog]);
+  }, [loading, alarms, addLog]);
 
   // ---- morning light alarms ----
   // Ambient light sensor: ALWAYS subscribed while the app is in the
@@ -906,10 +977,10 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
   // left the calibration screen showing nothing but the diagnostic mock).
   // The sensor is cheap; background sampling is the native service's job.
   useEffect(() => {
-            const unsub = subscribeLux((lx) => {
+    const unsub = subscribeLux((lx) => {
       luxRef.current = lx;
-      setLightLux(lx); 
-    setSensorLux(lx);
+      setLightLux(lx);
+      setSensorLux(lx);
     }, 500);
     return unsub;
   }, []);
@@ -1017,8 +1088,8 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       confirmLightNfc,
       morningConfig,
       setMorningConfig,
-      lightLux: mockLux ?? lightLux, 
-            sensorLux,
+      lightLux: mockLux ?? lightLux,
+      sensorLux,
       lightSensorAvailable,
       lightAlertId,
       mockLux,
@@ -1071,8 +1142,8 @@ export function AlarmProvider({ children }: { children: React.ReactNode }) {
       confirmLightNfc,
       morningConfig,
       setMorningConfig,
-      lightLux, 
-            sensorLux,
+      lightLux,
+      sensorLux,
       mockLux,
       lightSensorAvailable,
       lightAlertId,
