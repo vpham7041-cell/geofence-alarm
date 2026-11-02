@@ -84,6 +84,16 @@ class LightMonitorService : Service(), SensorEventListener {
   private var currentAlarmId: String? = null
   private var lastSampleWake: Long = 0L
 
+  // Tilt + touch gate (Vincent's spec, 2026-11-01): while the phone is tilted
+  // 45-90 degrees AND was interacted with in the last tiltIdleSec seconds, a
+  // dark reading is the tilt, not the room - it cannot start the alarm.
+  private var gravitySensor: Sensor? = null
+  @Volatile private var latestTiltDeg: Float = -1f
+  private var lastInteractMs: Long = 0L
+  private var sampleWakeUntilMs: Long = 0L
+  private var tiltGateEnabled: Boolean = true
+  private var tiltIdleSec: Long = 20L
+
   private val loop = object : Runnable {
     override fun run() {
       try {
@@ -100,6 +110,8 @@ class LightMonitorService : Service(), SensorEventListener {
     super.onCreate()
     sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     lightSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LIGHT)
+    gravitySensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
+      ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
@@ -127,6 +139,9 @@ class LightMonitorService : Service(), SensorEventListener {
         lightSensor?.let {
           sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
         }
+        gravitySensor?.let {
+          sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
+        }
         handler.removeCallbacks(loop)
         handler.post(loop)
       }
@@ -143,6 +158,8 @@ class LightMonitorService : Service(), SensorEventListener {
       val root = JSONObject(cfg)
       thresholdLux = root.optDouble("thresholdLux", 15.0).toFloat()
       wakeToSample = root.optBoolean("wakeToSample", false)
+      tiltGateEnabled = root.optBoolean("tiltGateEnabled", true)
+      tiltIdleSec = root.optLong("tiltIdleSec", 20L)
       val arr = root.optJSONArray("alarms")
       val list = ArrayList<LightAlarm>()
       if (arr != null) {
@@ -184,6 +201,10 @@ class LightMonitorService : Service(), SensorEventListener {
   private fun evaluate() {
     val now = Calendar.getInstance()
     val active = activeAlarm(now)
+    val nowMs = System.currentTimeMillis()
+    // The screen being awake counts as the user interacting with the phone -
+    // except while our own wake-to-sample pulse is the thing lighting it.
+    if (isScreenOnInteractive(nowMs)) lastInteractMs = nowMs
 
     // Option B: periodically light the screen so the sensor reports while dark.
     if (wakeToSample && active != null && isScreenOff()) {
@@ -206,8 +227,25 @@ class LightMonitorService : Service(), SensorEventListener {
     }
 
     if (active != null && latestLux >= 0f && latestLux < thresholdLux) {
-      startAlarm(active)
+      if (!tiltGateBlocks(nowMs)) startAlarm(active)
     }
+  }
+
+  // The gate blocks only inside the 45-90 degree tilt zone and only while the
+  // phone was interacted with less than tiltIdleSec ago. Everywhere else the
+  // light reading is trusted exactly as before. The gate can only PREVENT a
+  // start; it never stops an alarm that is already ringing.
+  private fun tiltGateBlocks(nowMs: Long): Boolean {
+    if (!tiltGateEnabled) return false
+    val tilt = latestTiltDeg
+    if (tilt < 45f || tilt > 90f) return false
+    return nowMs - lastInteractMs < tiltIdleSec * 1000L
+  }
+
+  private fun isScreenOnInteractive(nowMs: Long): Boolean {
+    if (nowMs < sampleWakeUntilMs) return false
+    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+    return pm.isInteractive
   }
 
   private fun startAlarm(a: LightAlarm) {
@@ -317,6 +355,7 @@ class LightMonitorService : Service(), SensorEventListener {
         "lightmonitor:sample"
       )
       wl.acquire(ms)
+      sampleWakeUntilMs = System.currentTimeMillis() + ms
       screenWakeLock = wl
       handler.postDelayed({
         try {
@@ -387,8 +426,22 @@ class LightMonitorService : Service(), SensorEventListener {
   }
 
   override fun onSensorChanged(event: SensorEvent?) {
-    if (event?.sensor?.type == Sensor.TYPE_LIGHT) {
-      latestLux = event.values.firstOrNull() ?: latestLux
+    val e = event ?: return
+    when (e.sensor?.type) {
+      Sensor.TYPE_LIGHT -> {
+        latestLux = e.values.firstOrNull() ?: latestLux
+      }
+      Sensor.TYPE_GRAVITY, Sensor.TYPE_ACCELEROMETER -> {
+        val x = e.values.getOrNull(0) ?: return
+        val y = e.values.getOrNull(1) ?: return
+        val z = e.values.getOrNull(2) ?: return
+        val mag = Math.sqrt((x * x + y * y + z * z).toDouble()).toFloat()
+        if (mag > 0.5f) {
+          // 0 deg = lying flat (face up or down), 90 deg = standing upright.
+          val ratio = (Math.abs(z) / mag).coerceIn(0f, 1f)
+          latestTiltDeg = Math.toDegrees(Math.acos(ratio.toDouble())).toFloat()
+        }
+      }
     }
   }
 
