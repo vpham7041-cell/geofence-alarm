@@ -57,6 +57,15 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="timers"
+        options={{
+          title: "TIMERS",
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="timer-outline" color={color} focused={focused} />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="zones"
         options={{
           title: "ZONES",
