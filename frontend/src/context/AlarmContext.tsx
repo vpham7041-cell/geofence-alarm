@@ -1347,8 +1347,8 @@ async function presentStatus(enabledCount: number) {
   const N = Notifications;
   const body =
     enabledCount > 0
-  ? `${enabledCount} alarm(s) armed · monitoring active`
-    : "Standing by — ready to trigger alarms";
+    ? `${enabledCount} alarm(s) armed · monitoring active`
+      : "Standing by — ready to trigger alarms";
   if (body === lastStatusBody) return;
   try {
     const ok = await ensureNotifPerm();
