@@ -1329,9 +1329,10 @@ async function statusChannel() {
   if (!Notifications || Platform.OS !== "android") return;
   const N = Notifications;
   try {
-    await N.setNotificationChannelAsync("status", {
+    await N.setNotificationChannelAsync("status-v2", {
       name: "Operational Status",
       importance: N.AndroidImportance.LOW,
+      sound: null,
       lockscreenVisibility: N.AndroidNotificationVisibility.PUBLIC,
       showBadge: false,
     });
@@ -1339,10 +1340,16 @@ async function statusChannel() {
     /* ignore */
   }
 }
+let lastStatusBody: string | null = null;
 
 async function presentStatus(enabledCount: number) {
   if (!Notifications) return;
   const N = Notifications;
+  const body =
+    enabledCount > 0
+  ? `${enabledCount} alarm(s) armed · monitoring active`
+    : "Standing by — ready to trigger alarms";
+  if (body === lastStatusBody) return;
   try {
     const ok = await ensureNotifPerm();
     if (!ok) return;
@@ -1351,23 +1358,22 @@ async function presentStatus(enabledCount: number) {
       identifier: "am-status",
       content: {
         title: "ALARM-MANAGER · OPERATIONAL",
-        body:
-          enabledCount > 0
-            ? `${enabledCount} alarm(s) armed · monitoring active`
-            : "Standing by — ready to trigger alarms",
+        body,
         sticky: true,
         autoDismiss: false,
         color: "#00FF66",
-        ...(Platform.OS === "android" ? { channelId: "status" } : {}),
+        ...(Platform.OS === "android" ? { channelId: "status-v2" } : {}),
       } as any,
       trigger: null,
     });
+    lastStatusBody = body;
   } catch {
     /* ignore */
   }
 }
 
 async function dismissStatus() {
+  lastStatusBody = null;
   if (!Notifications) return;
   try {
     await Notifications.dismissNotificationAsync("am-status");
