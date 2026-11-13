@@ -61,7 +61,6 @@ export default function RootLayout() {
                   }}
                 >
                   <Stack.Screen name="index" />
-                  <Stack.Screen name="stopwatch" />
                   <Stack.Screen name="(tabs)" />
                   <Stack.Screen name="morning" />
                   <Stack.Screen name="morning-settings" />
