@@ -25,12 +25,12 @@ export default function Hub() {
         showsVerticalScrollIndicator={false}
       >
         <ModuleCard
-          testID="hub-geofence"
-          icon="map-marker-radius"
-          title="GEOFENCE ALARM"
-          subtitle="LOCATION-GATED ALARMS & STAY-IN-ZONE"
+          testID="hub-stopwatch"
+          icon="timer-outline"
+          title="STOPWATCH"
+          subtitle="PRECISION TIMING & LAP TRACKING"
           texture={IMAGES.topoTexture}
-          onPress={() => router.push("/ops")}
+          onPress={() => router.push("/stopwatch")}
         />
         <ModuleCard
           testID="hub-morning"
