@@ -33,6 +33,14 @@ export default function Hub() {
           onPress={() => router.push("/stopwatch")}
         />
         <ModuleCard
+          testID="hub-geofence"
+          icon="map-marker-radius"
+          title="GEOFENCE ALARM"
+          subtitle="LOCATION-GATED ALARMS & STAY-IN-ZONE"
+          texture={IMAGES.mapBackdrop}
+          onPress={() => router.push("/ops")}
+      />
+          <ModuleCard
           testID="hub-morning"
           icon="weather-sunset-up"
           title="MORNING ALARM"
