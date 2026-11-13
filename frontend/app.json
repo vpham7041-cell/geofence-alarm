@@ -5,7 +5,7 @@
       "policy": "appVersion"
     },
     "slug": "frontend",
-    "version": "1.5.1",
+"version": "1.5.2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "frontend",
@@ -30,7 +30,7 @@
       },
       "edgeToEdgeEnabled": true,
       "package": "com.emergent.geofencealarm.kjgru2",
-      "versionCode": 6,
+"versionCode": 7,
       "permissions": [
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",
