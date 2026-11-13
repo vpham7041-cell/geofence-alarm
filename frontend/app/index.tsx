@@ -25,12 +25,12 @@ export default function Hub() {
         showsVerticalScrollIndicator={false}
       >
         <ModuleCard
-          testID="hub-stopwatch"
+testID="hub-timer"
           icon="timer-outline"
-          title="STOPWATCH"
-          subtitle="PRECISION TIMING & LAP TRACKING"
+title="TIMER"
+subtitle="MULTI-TIMER ARRAY & RING COUNTDOWN"
           texture={IMAGES.topoTexture}
-          onPress={() => router.push("/stopwatch")}
+onPress={() => router.push("/timers")}
         />
         <ModuleCard
           testID="hub-geofence"
