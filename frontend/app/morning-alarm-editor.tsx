@@ -13,6 +13,7 @@ import { Display, Mono, TacticalButton } from "@/src/components/ui";
 import { useAlarms } from "@/src/context/AlarmContext";
 import { useToast } from "@/src/context/ToastContext";
 import { pickCustomSound } from "@/src/utils/customSound";
+import { formatMorningAlarmScheduledNotice } from "@/src/utils/timeUntil";
 import NfcDismissPicker from "@/src/components/NfcDismissPicker";
 import { isMorningTimerLocked, isMorningWindowActive, morningWindowEnd } from "@/src/utils/containment";
 
@@ -108,12 +109,17 @@ function MorningAlarmEditor() {
       nfcChipId,
       lockUntil: locked ? Date.now() + lockHours * 3600000 : undefined,
     };
+    const countdownMsg = formatMorningAlarmScheduledNotice({
+      startHour,
+      startMinute,
+      repeatDays: days,
+    });
     if (editing) {
       await updateMorningAlarm(editing.id, payload);
-      toast(locked ? "MORNING ALARM LOCKED" : "MORNING ALARM UPDATED", locked ? "warning" : "success");
+      toast(locked ? `${countdownMsg} (LOCKED)` : countdownMsg, locked ? "warning" : "success", 5000);
     } else {
       await addMorningAlarm(payload);
-      toast(locked ? "MORNING ALARM SET & LOCKED" : "MORNING ALARM SET", locked ? "warning" : "success");
+      toast(locked ? `${countdownMsg} (LOCKED)` : countdownMsg, locked ? "warning" : "success", 5000);
     }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     router.back();
@@ -204,11 +210,7 @@ function MorningAlarmEditor() {
                 </Mono>
               </View>
               <View style={styles.rowGap}>
-                {customSoundUri && (
-                  <Pressable testID="morning-clear-sound" onPress={clearSound} hitSlop={8}>
-                    <MaterialCommunityIcons name="close-circle-outline" size={20} color={COLORS.error} />
-                  </Pressable>
-                )}
+                {customSoundUri && (\n                  <Pressable testID="morning-clear-sound" onPress={clearSound} hitSlop={8}>\n                    <MaterialCommunityIcons name="close-circle-outline" size={20} color={COLORS.error} />\n                  </Pressable>\n                )}
                 <Pressable testID="morning-pick-sound" onPress={pickSound} style={styles.actionChip}>
                   <MaterialCommunityIcons name="folder-music-outline" size={16} color={COLORS.brand} />
                   <Mono size={FONT_SIZE.sm} color={COLORS.onSurface}>PICK</Mono>
