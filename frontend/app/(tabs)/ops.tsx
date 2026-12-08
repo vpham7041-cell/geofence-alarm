@@ -7,6 +7,7 @@ import { ImageBackground } from "expo-image";
 import { COLORS, FONT_SIZE, IMAGES, RADIUS, SPACING } from "@/src/theme/tokens";
 import { useAlarms } from "@/src/context/AlarmContext";
 import { useToast } from "@/src/context/ToastContext";
+import { formatAlarmScheduledNotice } from "@/src/utils/timeUntil";
 import AlarmCard from "@/src/components/AlarmCard";
 import ScreenHeader from "@/src/components/ScreenHeader";
 import { Display, Mono, TacticalButton } from "@/src/components/ui";
@@ -45,7 +46,11 @@ export default function OpsDashboard() {
       return;
     }
     await toggleAlarm(id, next);
-    toast(next ? "ALARM ENABLED" : "ALARM DISABLED", next ? "success" : "warning");
+    if (next && a) {
+      toast(formatAlarmScheduledNotice(a), "success", 5000);
+    } else {
+      toast("ALARM DISABLED", "warning");
+    }
   };
 
   return (
@@ -58,8 +63,7 @@ export default function OpsDashboard() {
         home
       />
 
-      {loading ? (
-        <View style={styles.center}>
+      {loading ? (\n        <View style={styles.center}>
           <Mono color={COLORS.brand}>INITIALIZING TELEMETRY...</Mono>
         </View>
       ) : alarms.length === 0 ? (

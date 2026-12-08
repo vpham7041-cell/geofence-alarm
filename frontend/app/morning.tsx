@@ -9,6 +9,8 @@ import SubHeader from "@/src/components/SubHeader";
 import { Display, Mono } from "@/src/components/ui";
 import LockCountdown from "@/src/components/LockCountdown";
 import { useAlarms } from "@/src/context/AlarmContext";
+import { useToast } from "@/src/context/ToastContext";
+import { formatMorningAlarmScheduledNotice } from "@/src/utils/timeUntil";
 import { MorningAlarm, morningWindowLabel, isMorningLockActive } from "@/src/utils/containment";
 
 const DOW = ["S", "M", "T", "W", "T", "F", "S"];
@@ -16,6 +18,7 @@ const DOW = ["S", "M", "T", "W", "T", "F", "S"];
 export default function MorningSection() {
   const insets = useSafeAreaInsets();
   const { morningAlarms, toggleMorningAlarm, lightAlertId } = useAlarms();
+  const toast = useToast();
   // Re-render periodically so the "locked while active" state stays current.
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -49,7 +52,7 @@ export default function MorningSection() {
           </View>
         ) : (
           morningAlarms.map((m) => (
-            <MorningRow key={m.id} alarm={m} ringing={lightAlertId === m.id} lockActive={isMorningLockActive(m)} onToggle={(v) => { Haptics.selectionAsync().catch(() => {}); toggleMorningAlarm(m.id, v); }} />
+            <MorningRow key={m.id} alarm={m} ringing={lightAlertId === m.id} lockActive={isMorningLockActive(m)} onToggle={(v) => { Haptics.selectionAsync().catch(() => {}); toggleMorningAlarm(m.id, v); if (v) { toast(formatMorningAlarmScheduledNotice(m), "success", 5000); } else { toast("LIGHT ALARM DISABLED", "warning"); } }} />
           ))
         )}
       </ScrollView>
