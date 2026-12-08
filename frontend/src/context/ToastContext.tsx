@@ -16,7 +16,7 @@ interface ToastState {
   kind: ToastKind;
 }
 
-const ToastCtx = createContext<(msg: string, kind?: ToastKind) => void>(() => {});
+const ToastCtx = createContext<(msg: string, kind?: ToastKind, durationMs?: number) => void>(() => {});
 export const useToast = () => useContext(ToastCtx);
 
 const KIND_COLOR: Record<ToastKind, string> = {
@@ -40,7 +40,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const show = useCallback(
-    (msg: string, kind: ToastKind = "info") => {
+    (msg: string, kind: ToastKind = "info", durationMs: number = 2600) => {
       setToast({ msg, kind });
       opacity.value = withTiming(1, { duration: 180 });
       ty.value = withTiming(0, { duration: 180 });
@@ -48,7 +48,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       timer.current = setTimeout(() => {
         opacity.value = withTiming(0, { duration: 220 });
         ty.value = withTiming(-20, { duration: 220 });
-      }, 2600);
+      }, durationMs);
     },
     [opacity, ty],
   );
