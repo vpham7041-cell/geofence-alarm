@@ -63,7 +63,9 @@ export default function OpsDashboard() {
         home
       />
 
-      {loading ? (\n        <View style={styles.center}>
+      {
+      loading ? (
+        <View style={styles.center}>
           <Mono color={COLORS.brand}>INITIALIZING TELEMETRY...</Mono>
         </View>
       ) : alarms.length === 0 ? (
