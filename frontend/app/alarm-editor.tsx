@@ -14,6 +14,7 @@ import LockCountdown from "@/src/components/LockCountdown";
 import { Display, Mono, TacticalButton } from "@/src/components/ui";
 import { formatCoord } from "@/src/utils/geo";
 import { pickCustomSound } from "@/src/utils/customSound";
+import { formatAlarmScheduledNotice } from "@/src/utils/timeUntil";
 import { nextWindowEnd } from "@/src/utils/containment";
 import { AlarmKind, DismissMode, GeofenceCondition } from "@/src/types";
 import NfcDismissPicker from "@/src/components/NfcDismissPicker";
@@ -162,12 +163,20 @@ function AlarmEditor() {
       lockLeadMinutes: locked && !isContain ? lockLead : 0,
       lockUntil,
     };
+    const countdownMsg = formatAlarmScheduledNotice({
+      hour,
+      minute,
+      repeatDays: days,
+      kind,
+      endHour,
+      endMinute,
+    });
     if (editing) {
       await updateAlarm(editing.id, payload);
-      toast("ALARM UPDATED", "success");
+      toast(countdownMsg, "success", 5000);
     } else {
       await addAlarm(payload);
-      toast(isContain ? "STAY-IN-ZONE ALARM SET" : "ALARM SET", "success");
+      toast(countdownMsg, "success", 5000);
     }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     router.back();
@@ -271,11 +280,7 @@ function AlarmEditor() {
           <View style={styles.days}>
             {DAY_LETTERS.map((d, i) => {
               const active = days.includes(i);
-              return (
-                <Pressable key={i} testID={`day-${i}`} onPress={() => bump(() => toggleDay(i))} style={[styles.day, active && { backgroundColor: COLORS.brandTertiary, borderColor: COLORS.brand }]}>
-                  <Mono size={FONT_SIZE.base} color={active ? COLORS.brand : COLORS.onSurfaceSecondary} weight={active ? "bold" : "reg"}>{d}</Mono>
-                </Pressable>
-              );
+              return (\n                <Pressable key={i} testID={`day-${i}`} onPress={() => bump(() => toggleDay(i))} style={[styles.day, active && { backgroundColor: COLORS.brandTertiary, borderColor: COLORS.brand }]}>\n                  <Mono size={FONT_SIZE.base} color={active ? COLORS.brand : COLORS.onSurfaceSecondary} weight={active ? "bold" : "reg"}>{d}</Mono>\n                </Pressable>\n              );
             })}
           </View>
         </Section>
