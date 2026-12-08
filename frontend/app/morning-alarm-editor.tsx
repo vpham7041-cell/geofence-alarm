@@ -210,7 +210,11 @@ function MorningAlarmEditor() {
                 </Mono>
               </View>
               <View style={styles.rowGap}>
-                {customSoundUri && (\n                  <Pressable testID="morning-clear-sound" onPress={clearSound} hitSlop={8}>\n                    <MaterialCommunityIcons name="close-circle-outline" size={20} color={COLORS.error} />\n                  </Pressable>\n                )}
+                {customSoundUri && (
+                  <Pressable testID="morning-clear-sound" onPress={clearSound} hitSlop={8}>
+                    <MaterialCommunityIcons name="close-circle-outline" size={20} color={COLORS.error} />
+                  </Pressable>
+                )}
                 <Pressable testID="morning-pick-sound" onPress={pickSound} style={styles.actionChip}>
                   <MaterialCommunityIcons name="folder-music-outline" size={16} color={COLORS.brand} />
                   <Mono size={FONT_SIZE.sm} color={COLORS.onSurface}>PICK</Mono>

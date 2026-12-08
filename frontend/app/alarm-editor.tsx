@@ -280,7 +280,11 @@ function AlarmEditor() {
           <View style={styles.days}>
             {DAY_LETTERS.map((d, i) => {
               const active = days.includes(i);
-              return (\n                <Pressable key={i} testID={`day-${i}`} onPress={() => bump(() => toggleDay(i))} style={[styles.day, active && { backgroundColor: COLORS.brandTertiary, borderColor: COLORS.brand }]}>\n                  <Mono size={FONT_SIZE.base} color={active ? COLORS.brand : COLORS.onSurfaceSecondary} weight={active ? "bold" : "reg"}>{d}</Mono>\n                </Pressable>\n              );
+              return (
+                <Pressable key={i} testID={`day-${i}`} onPress={() => bump(() => toggleDay(i))} style={[styles.day, active && { backgroundColor: COLORS.brandTertiary, borderColor: COLORS.brand }]}>
+                  <Mono size={FONT_SIZE.base} color={active ? COLORS.brand : COLORS.onSurfaceSecondary} weight={active ? "bold" : "reg"}>{d}</Mono>
+                </Pressable>
+              );
             })}
           </View>
         </Section>
