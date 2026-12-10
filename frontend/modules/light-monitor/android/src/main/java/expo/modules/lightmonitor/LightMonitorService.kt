@@ -1,5 +1,6 @@
 package expo.modules.lightmonitor
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -44,11 +45,13 @@ class LightMonitorService : Service(), SensorEventListener {
   companion object {
     const val ACTION_START = "expo.modules.lightmonitor.START"
     const val ACTION_STOP = "expo.modules.lightmonitor.STOP"
+    const val ACTION_WAKE_CHECK = "expo.modules.lightmonitor.WAKE_CHECK"
     const val EXTRA_CONFIG = "config"
 
     private const val CHANNEL_ID = "light-monitor"
     private const val ALARM_CHANNEL_ID = "light-monitor-alarm"
     private const val NOTIF_ID = 7731
+    private const val WAKE_REQ_CODE = 7732
     private const val PREFS = "light_monitor_prefs"
     private const val KEY_CONFIG = "config_json"
 
@@ -126,6 +129,7 @@ class LightMonitorService : Service(), SensorEventListener {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     when (intent?.action) {
       ACTION_STOP -> {
+        cancelExactWindowWake()
         stopAlarm()
         stopSelf()
         return START_NOT_STICKY
@@ -144,6 +148,7 @@ class LightMonitorService : Service(), SensorEventListener {
         gravitySensor?.let {
           sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
         }
+        scheduleNextWindowWake()
         handler.removeCallbacks(loop)
         handler.post(loop)
       }
@@ -186,6 +191,75 @@ class LightMonitorService : Service(), SensorEventListener {
       }
       alarms = list
     } catch (_: Throwable) {
+    }
+  }
+
+  private fun scheduleNextWindowWake() {
+    val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+    val pi = wakePendingIntent()
+    am.cancel(pi)
+
+    val now = Calendar.getInstance()
+    val nowMs = now.timeInMillis
+    var earliestMs: Long? = null
+
+    for (a in alarms) {
+      if (a.endMin <= a.startMin) continue
+      for (dayOffset in 0..7) {
+        val cand = Calendar.getInstance().apply {
+          timeInMillis = nowMs
+          add(Calendar.DAY_OF_YEAR, dayOffset)
+          set(Calendar.HOUR_OF_DAY, a.startMin / 60)
+          set(Calendar.MINUTE, a.startMin % 60)
+          set(Calendar.SECOND, 0)
+          set(Calendar.MILLISECOND, 0)
+        }
+        val dow = cand.get(Calendar.DAY_OF_WEEK) - 1
+        val dayOk = a.repeatDays.isEmpty() || a.repeatDays.contains(dow)
+        if (dayOk && cand.timeInMillis > nowMs) {
+          if (earliestMs == null || cand.timeInMillis < earliestMs) {
+            earliestMs = cand.timeInMillis
+          }
+          break
+        }
+      }
+    }
+
+    val targetMs = earliestMs ?: return
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (am.canScheduleExactAlarms()) {
+          am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetMs, pi)
+        } else {
+          am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetMs, pi)
+        }
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetMs, pi)
+      } else {
+        am.setExact(AlarmManager.RTC_WAKEUP, targetMs, pi)
+      }
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun cancelExactWindowWake() {
+    try {
+      val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+      am.cancel(wakePendingIntent())
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun wakePendingIntent(): PendingIntent {
+    val intent = Intent(this, LightMonitorService::class.java).apply {
+      action = ACTION_WAKE_CHECK
+    }
+    val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      PendingIntent.getForegroundService(this, WAKE_REQ_CODE, intent, flags)
+    } else {
+      PendingIntent.getService(this, WAKE_REQ_CODE, intent, flags)
     }
   }
 
@@ -477,6 +551,7 @@ class LightMonitorService : Service(), SensorEventListener {
   override fun onDestroy() {
     super.onDestroy()
     handler.removeCallbacks(loop)
+    cancelExactWindowWake()
     stopAlarm()
     try {
       sensorManager?.unregisterListener(this)
