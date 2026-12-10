@@ -3,6 +3,7 @@ package expo.modules.lightmonitor
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -46,6 +47,7 @@ class LightMonitorService : Service(), SensorEventListener {
     const val EXTRA_CONFIG = "config"
 
     private const val CHANNEL_ID = "light-monitor"
+    private const val ALARM_CHANNEL_ID = "light-monitor-alarm"
     private const val NOTIF_ID = 7731
     private const val PREFS = "light_monitor_prefs"
     private const val KEY_CONFIG = "config_json"
@@ -209,7 +211,7 @@ class LightMonitorService : Service(), SensorEventListener {
     // Option B: periodically light the screen so the sensor reports while dark.
     if (wakeToSample && active != null && isScreenOff()) {
       val t = System.currentTimeMillis()
-      if (t - lastSampleWake > 60_000L) {
+      if (lastSampleWake == 0L || t - lastSampleWake > 60_000L) {
         lastSampleWake = t
         acquireScreenWakeFor(5000)
       }
@@ -402,13 +404,29 @@ class LightMonitorService : Service(), SensorEventListener {
     val title = if (alarm) "LIGHTS OFF — ALARM ACTIVE" else "Morning light monitor active"
     val body = if (alarm) "Turn the lights on to stop the alarm"
     else "Watching the room light during your alarm windows"
-    return NotificationCompat.Builder(this, CHANNEL_ID)
+    val builder = NotificationCompat.Builder(this, if (alarm) ALARM_CHANNEL_ID else CHANNEL_ID)
       .setContentTitle(title)
       .setContentText(body)
       .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
       .setOngoing(true)
-      .setPriority(NotificationCompat.PRIORITY_LOW)
-      .build()
+      .setPriority(if (alarm) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_LOW)
+
+    if (alarm) {
+      val fullScreenIntent = Intent(this, LightAlarmActivity::class.java).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+      }
+      val fullScreenPendingIntent = PendingIntent.getActivity(
+        this,
+        0,
+        fullScreenIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+      builder
+        .setCategory(NotificationCompat.CATEGORY_ALARM)
+        .setFullScreenIntent(fullScreenPendingIntent, true)
+    }
+
+    return builder.build()
   }
 
   private fun createChannel() {
@@ -422,6 +440,15 @@ class LightMonitorService : Service(), SensorEventListener {
       )
       ch.setShowBadge(false)
       nm.createNotificationChannel(ch)
+    }
+    if (nm.getNotificationChannel(ALARM_CHANNEL_ID) == null) {
+      val alarmCh = NotificationChannel(
+        ALARM_CHANNEL_ID,
+        "Light Monitor Alarm",
+        NotificationManager.IMPORTANCE_HIGH
+      )
+      alarmCh.setBypassDnd(true)
+      nm.createNotificationChannel(alarmCh)
     }
   }
 
